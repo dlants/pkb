@@ -16,7 +16,8 @@ func TestMissingConfigReturnsDefaults(t *testing.T) {
 
 func TestLoadMergesOverDefaults(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pkb.toml"), []byte(`
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"), []byte(`
 [embedding]
 provider = "voyage"
 model = "my-model"
@@ -31,7 +32,8 @@ dimensions = 512
 
 func TestLoadHTTPFields(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pkb.toml"), []byte(`
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"), []byte(`
 [embedding]
 provider = "voyage"
 model = "voyage-context-3"
@@ -48,7 +50,8 @@ apikeyenv = "VOYAGE_API_KEY"
 
 func TestStrayInferenceKeysAreTolerated(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "pkb.toml"), []byte(`
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"), []byte(`
 [embedding]
 provider = "voyage"
 model = "voyage-context-3"
@@ -65,7 +68,7 @@ model = "gpt-4o-mini"
 	require.Equal(t, "voyage-context-3", cfg.Embedding.Model)
 }
 
-func TestNestedConfigPath(t *testing.T) {
+func TestConfigPath(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"),
@@ -74,4 +77,14 @@ func TestNestedConfigPath(t *testing.T) {
 	cfg, err := Load(dir)
 	require.NoError(t, err)
 	require.Equal(t, "txt", cfg.Embedding.Model)
+}
+
+func TestRootConfigIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "pkb.toml"),
+		[]byte("[embedding]\nmodel = \"txt\"\n"), 0o644))
+
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	require.Equal(t, Default(), cfg)
 }

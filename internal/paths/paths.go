@@ -6,6 +6,14 @@ package paths
 
 import "path/filepath"
 
+const (
+	MetadataDir = ".pkb"
+	ConfigPath  = MetadataDir + "/config.toml"
+	StatePath   = MetadataDir + "/state.toml"
+	IndexDir    = MetadataDir + "/index"
+	CachePath   = MetadataDir + "/cache.db"
+)
+
 // GitRootRelativePath is a forward-slashed path relative to the git repository
 // root, exactly as emitted by `git ls-tree` / `git diff`. This is the canonical
 // identity stored in the index, so it is stable across checkouts and machines.

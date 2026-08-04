@@ -10,7 +10,7 @@ on:
     branches: [main]
     paths-ignore:
       - '.pkb/index/**'
-      - pkb-state.toml
+      - '.pkb/state.toml'
 
 concurrency:
   group: tag-release

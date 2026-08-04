@@ -70,7 +70,7 @@ usage:
   pkb version          print the pkb version
 
 pkb runs from anywhere inside a git repository; it discovers the repo root,
-reads pkb.toml / .pkb/config.toml and .pkbignore. The committed index is a
+reads .pkb/config.toml. The committed index is a
 mirror tree under .pkb/index; a gitignored SQLite cache at .pkb/cache.db is
 derived from it on demand to make queries fast. Reindex is meant to run from a
 commit hook or CI step when code lands on the default branch (see README.md).
@@ -80,9 +80,9 @@ commit hook or CI step when code lands on the default branch (see README.md).
 // cacheRelPath is the fixed repo-relative location of the gitignored SQLite
 // cache. The committed source of truth is the mirror tree under .pkb/index; the
 // cache is derived from it and rebuilt on demand, so it is never committed.
-const cacheRelPath = ".pkb/cache.db"
+const cacheRelPath = paths.CachePath
 
-// setup discovers the repo root from cwd, loads config + .pkbignore, builds the
+// setup discovers the repo root from cwd, loads config, builds the
 // two embedding models, opens the database, and assembles index.Options.
 func setup() (*index.Options, func(), error) {
 	cwd, err := os.Getwd()
@@ -370,7 +370,7 @@ type state struct {
 }
 
 func readState(repoRoot string) (*state, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, "pkb-state.toml"))
+	data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(paths.StatePath)))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

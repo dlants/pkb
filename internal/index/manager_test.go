@@ -368,7 +368,7 @@ func TestPartialRunMarkerSafety(t *testing.T) {
 	_, err := Reindex(o)
 	require.Error(t, err)
 
-	_, statErr := os.Stat(filepath.Join(h.root, "pkb-state.toml"))
+	_, statErr := os.Stat(filepath.Join(h.root, filepath.FromSlash(paths.StatePath)))
 	require.True(t, os.IsNotExist(statErr), "marker must not be written on failed run")
 
 	// Fix and retry.
@@ -482,7 +482,7 @@ func TestModelChangeCleansUpOrphanTable(t *testing.T) {
 	m2 := embed.NewMockModel("mock-v2", 3)
 	o.Model = m2
 	// Force a full re-run by clearing the marker.
-	require.NoError(t, os.Remove(filepath.Join(h.root, "pkb-state.toml")))
+	require.NoError(t, os.Remove(filepath.Join(h.root, filepath.FromSlash(paths.StatePath))))
 	_, err = Reindex(o)
 	require.NoError(t, err)
 
@@ -566,7 +566,7 @@ func TestBudgetGateDoesNotChargeReuse(t *testing.T) {
 	// Force a full revisit with a tiny budget. Every file is already complete
 	// against the same blob, so the estimate is $0 and the run proceeds.
 	o.MaxReindexCost = 1e-12
-	require.NoError(t, os.Remove(filepath.Join(h.root, "pkb-state.toml")))
+	require.NoError(t, os.Remove(filepath.Join(h.root, filepath.FromSlash(paths.StatePath))))
 	_, err = Reindex(o)
 	require.NoError(t, err, "reuse hits must not be charged against the budget")
 }

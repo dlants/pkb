@@ -1,6 +1,5 @@
-// Package config loads the repo-root PKB configuration (pkb.toml or
-// .pkb/config.toml), which selects an embedding model and optional extension
-// routing overrides.
+// Package config loads the repository's .pkb/config.toml, which selects an
+// embedding model and optional extension routing overrides.
 package config
 
 import (
@@ -8,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
+	"github.com/dlants/pkb/internal/paths"
 )
 
 // ModelConfig selects an embedding model: the provider/model id plus the
@@ -56,30 +56,23 @@ func Default() Config {
 	}
 }
 
-// configPaths returns the candidate config file locations, in priority order.
-func configPaths(repoRoot string) []string {
-	return []string{
-		filepath.Join(repoRoot, "pkb.toml"),
-		filepath.Join(repoRoot, ".pkb", "config.toml"),
-	}
+func configPath(repoRoot string) string {
+	return filepath.Join(repoRoot, filepath.FromSlash(paths.ConfigPath))
 }
 
 // Load reads the repo-root config, falling back to Default for any unset field.
 // A missing config file is not an error; defaults are returned.
 func Load(repoRoot string) (Config, error) {
 	cfg := Default()
-	for _, p := range configPaths(repoRoot) {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return cfg, err
+	data, err := os.ReadFile(configPath(repoRoot))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return cfg, nil
 		}
-		if err := toml.Unmarshal(data, &cfg); err != nil {
-			return cfg, err
-		}
-		break
+		return cfg, err
+	}
+	if err := toml.Unmarshal(data, &cfg); err != nil {
+		return cfg, err
 	}
 	return cfg, nil
 }

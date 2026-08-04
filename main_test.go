@@ -57,7 +57,7 @@ func setupRepo(t *testing.T) string {
 		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 		require.NoError(t, os.WriteFile(full, []byte(content), 0o644))
 	}
-	write("pkb.toml", `
+	write(".pkb/config.toml", `
 [embedding]
 provider = "mock"
 model = "mock-embed"

@@ -13,7 +13,7 @@ import (
 )
 
 // IndexDir is the repo-root-relative directory holding the mirror tree.
-const IndexDir = ".pkb/index"
+const IndexDir = paths.IndexDir
 
 // Tree provides filesystem access to the mirror artifacts under a repo root.
 type Tree struct {

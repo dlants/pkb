@@ -32,7 +32,7 @@ type State struct {
 	ChunkCount int    `toml:"chunkCount"`
 }
 
-const statePath = "pkb-state.toml"
+const statePath = paths.StatePath
 
 // Ignore matches paths against the configured exclude globs using simple
 // segment/prefix matching (full gitignore semantics are out of scope for v1).
@@ -125,12 +125,9 @@ var textExts = map[string]struct{}{
 }
 
 // candidate reports whether a path should be indexed: a recognized code file,
-// or an allowlisted text file; never the .pkb state dir; not ignored.
+// or an allowlisted text file; never the .pkb metadata dir; not ignored.
 func (o *Options) candidate(path paths.GitRootRelativePath) bool {
 	if strings.HasPrefix(string(path), ".pkb/") {
-		return false
-	}
-	if string(path) == statePath {
 		return false
 	}
 	if o.Ignore != nil && o.Ignore.Match(path) {
@@ -144,7 +141,7 @@ func (o *Options) candidate(path paths.GitRootRelativePath) bool {
 }
 
 func readState(repoRoot string) (*State, error) {
-	data, err := os.ReadFile(filepath.Join(repoRoot, statePath))
+	data, err := os.ReadFile(filepath.Join(repoRoot, filepath.FromSlash(statePath)))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -163,7 +160,11 @@ func writeState(repoRoot string, s State) error {
 	if err := toml.NewEncoder(&buf).Encode(s); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(repoRoot, statePath), buf.Bytes(), 0o644)
+	path := filepath.Join(repoRoot, filepath.FromSlash(statePath))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
 // Reindex brings the index in sync with HEAD and, only on success, advances

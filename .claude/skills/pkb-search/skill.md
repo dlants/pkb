@@ -16,9 +16,9 @@ don't already know the file or exact string. For exact symbols/strings, use `rg`
 ```
 
 Each result is a scored snippet with its file path — treat it as a pointer and
-open the file with `get_file` to read the real code. The index reflects the last
-indexed commit, not your working tree; the pre-push hook reindexes
+open the file to read the real code. The index reflects the last indexed commit,
+not your working tree; the pre-commit hook reindexes staged changes
 automatically, so you don't need to reindex local changes.
 
 See the "Searching this repo" section of `context.md` for the full setup
-(binary, checked-in `pkb.db`, git hooks).
+(binary, checked-in `.pkb/index` mirror tree, git hooks).
