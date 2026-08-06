@@ -74,7 +74,8 @@ Invariants:
 
 - Goal: `embed.Build("bedrock", "cohere.embed-v4:0", 256, ...)` returns a working Cohere `EmbeddingModel`; config carries `awsregion`/`awsprofile`; cost knows Cohere prices. Nothing in the indexer changes yet.
 - Work: restore `internal/embed/bedrock.go` + `bedrock_test.go` from `cf1730a`; re-add `aws-sdk-go-v2/{config,service/bedrockruntime}` to `go.mod`; widen `embed.Build` with `region, profile` params and a `"bedrock"` case; re-add `Region`/`Profile` to `config.ModelConfig`; re-add `embed-v4`/`embed-english` to `cost.embeddingPricesPerM`; thread the new fields through `main.go`.
-- Deviations: `BedrockCohere` now holds the `InvokeModel` call as a function field (`invoke`) instead of a `*bedrockruntime.Client`, so tests can inject a fake transport; construction is otherwise verbatim from `cf1730a`. Only `embed-v4`/`embed-english` were re-added to the cost table (the OpenAI entries stay dropped, per the plan). `embed.Build` keeps `"voyage"` as the empty-provider default (`cf1730a` defaulted to bedrock).- Tests:
+- Deviations: `BedrockCohere` now holds the `InvokeModel` call as a function field (`invoke`) instead of a `*bedrockruntime.Client`, so tests can inject a fake transport; construction is otherwise verbatim from `cf1730a`. Only `embed-v4`/`embed-english` were re-added to the cost table (the OpenAI entries stay dropped, per the plan). `embed.Build` keeps `"voyage"` as the empty-provider default (`cf1730a` defaulted to bedrock).
+- Tests:
   - `EmbedChunks` on 200 texts issues exactly 3 `InvokeModel` calls with ≤96 texts each and returns embeddings in the original order (fake `InvokeModel` transport, as `cf1730a:bedrock_test.go` did).
   - `EmbedChunk` sends `input_type: search_document` and `EmbedQuery` sends `search_query`; `dims` reaches `output_dimension`.
   - `embed.Build("bedrock", ...)` result does **not** satisfy `ContextualEmbeddingModel` (type assertion is false) — this is the property the mode guard depends on.
