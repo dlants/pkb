@@ -104,9 +104,6 @@ func setup() (*index.Options, func(), error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("building embedding model: %w", err)
 	}
-	if _, ok := model.(embed.ContextualEmbeddingModel); !ok {
-		return nil, nil, fmt.Errorf("embedding model %q does not support contextualized document embeddings; a contextual embedder (e.g. voyage-context-*) is required", model.ModelName())
-	}
 
 	cachePath := filepath.Join(string(repo.Root), cacheRelPath)
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
@@ -122,8 +119,13 @@ func setup() (*index.Options, func(), error) {
 		Store:          st,
 		Model:          model,
 		Ignore:         ignore,
+		Chunking:       cfg.Chunking,
 		ExtOverrides:   cfg.ExtOverrides,
 		MaxReindexCost: cfg.MaxReindexCost,
+	}
+	if err := opts.ValidateChunking(); err != nil {
+		st.Close()
+		return nil, nil, err
 	}
 	cleanup := func() { st.Close() }
 	return opts, cleanup, nil

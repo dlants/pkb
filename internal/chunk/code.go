@@ -326,8 +326,8 @@ func (s *sweeper) flush() {
 		s.out = append(s.out, ChunkInfo{
 			Text:           text,
 			HeadingContext: bc,
-			Start:          posFromByte(s.source, s.winStart),
-			End:            posFromByte(s.source, s.winEnd),
+			Start:          s.winStart,
+			End:            s.winEnd,
 		})
 	}
 	s.winStart = -1
@@ -344,7 +344,7 @@ func (s *sweeper) lineSplitRange(lo, hi int) {
 	if s.breadcrumbFn != nil {
 		bc = s.breadcrumbFn(lo, hi)
 	}
-	for _, sc := range splitCodeByLines(text, posFromByte(s.source, lo), s.budget) {
+	for _, sc := range splitCodeByLines(text, lo, s.budget) {
 		s.out = append(s.out, ChunkInfo{
 			Text:           sc.text,
 			HeadingContext: bc,
@@ -467,8 +467,8 @@ func (s *sweeper) emitLongLine(ls lineSpan) {
 	s.out = append(s.out, ChunkInfo{
 		Text:           text,
 		HeadingContext: bc,
-		Start:          posFromByte(s.source, ls.start),
-		End:            posFromByte(s.source, end),
+		Start:          ls.start,
+		End:            end,
 	})
 }
 
@@ -525,7 +525,7 @@ func lineChunks(content []byte, prefix string, maxChunkSize int) []ChunkInfo {
 		return nil
 	}
 	var out []ChunkInfo
-	for _, sc := range splitCodeByLines(text, Position{Line: 1, Col: 1}, maxChunkSize) {
+	for _, sc := range splitCodeByLines(text, 0, maxChunkSize) {
 		out = append(out, ChunkInfo{
 			Text:           sc.text,
 			HeadingContext: prefix,
@@ -538,56 +538,51 @@ func lineChunks(content []byte, prefix string, maxChunkSize int) []ChunkInfo {
 
 // splitCodeByLines splits text into chunks at line boundaries without exceeding
 // maxChunkSize, falling back to character splitting for individual oversized
-// lines. Ported from splitCodeBlockByLines in chunker.ts.
-func splitCodeByLines(text string, blockStart Position, maxChunkSize int) []softChunk {
+// lines. base is text's byte offset in the source, so every returned span is
+// absolute and slices the source back to the chunk's text verbatim.
+func splitCodeByLines(text string, base, maxChunkSize int) []softChunk {
 	if len(text) <= maxChunkSize {
-		lines := strings.Split(text, "\n")
-		lastLine := lines[len(lines)-1]
-		return []softChunk{{
-			text:  text,
-			start: blockStart,
-			end:   endPosOfLine(blockStart.Line+len(lines)-1, lastLine),
-		}}
+		return []softChunk{{text: text, start: base, end: base + len(text)}}
 	}
 
-	lines := strings.Split(text, "\n")
 	var chunks []softChunk
-	var currentLines []string
+	curStart, curEnd := 0, -1
 	currentSize := 0
-	chunkStartLineIdx := 0
 
 	flushChunk := func() {
-		if len(currentLines) == 0 {
+		if curEnd < 0 {
 			return
 		}
-		chunkText := strings.Join(currentLines, "\n")
-		lastLine := currentLines[len(currentLines)-1]
 		chunks = append(chunks, softChunk{
-			text:  chunkText,
-			start: Position{Line: blockStart.Line + chunkStartLineIdx, Col: 1},
-			end:   endPosOfLine(blockStart.Line+chunkStartLineIdx+len(currentLines)-1, lastLine),
+			text:  text[curStart:curEnd],
+			start: base + curStart,
+			end:   base + curEnd,
 		})
-		currentLines = nil
+		curEnd = -1
 		currentSize = 0
 	}
 
-	for i, line := range lines {
+	off := 0
+	for _, line := range strings.Split(text, "\n") {
+		lineStart, lineEnd := off, off+len(line)
+		off = lineEnd + 1
+
 		addedSize := len(line)
-		if len(currentLines) > 0 {
+		if curEnd >= 0 {
 			addedSize++
 		}
-		if currentSize+addedSize > maxChunkSize && len(currentLines) > 0 {
+		if currentSize+addedSize > maxChunkSize && curEnd >= 0 {
 			flushChunk()
-			chunkStartLineIdx = i
 		}
 		if len(line) <= maxChunkSize {
-			currentLines = append(currentLines, line)
+			if curEnd < 0 {
+				curStart = lineStart
+			}
+			curEnd = lineEnd
 			currentSize += addedSize
 		} else {
 			flushChunk()
-			lineStart := Position{Line: blockStart.Line + i, Col: 1}
-			chunks = append(chunks, splitByCharacters(line, lineStart, maxChunkSize, characterSplitOverlap)...)
-			chunkStartLineIdx = i + 1
+			chunks = append(chunks, splitByCharacters(line, base+lineStart, maxChunkSize, characterSplitOverlap)...)
 		}
 	}
 

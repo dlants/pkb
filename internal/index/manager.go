@@ -76,6 +76,9 @@ type Options struct {
 	// Model embeds all files (code and text).
 	Model  embed.EmbeddingModel
 	Ignore *Ignore
+	// Chunking selects the chunking mode, ChunkingAuto or ChunkingManual. Empty
+	// means ChunkingAuto.
+	Chunking string
 	// ExtOverrides forces a file extension to a file type ("code"/"text").
 	ExtOverrides map[string]string
 	// MaxReindexCost caps the projected dollar cost of a single run (a
@@ -88,6 +91,42 @@ type Options struct {
 	// blob shas equal the blob shas the commit will contain, so a subsequent
 	// post-commit reindex is a no-op.
 	Staged bool
+}
+
+// Chunking modes. ChunkingAuto sends each whole file to the model's contextual
+// auto-chunk endpoint and lets the model pick the chunks; ChunkingManual chunks
+// locally (tree-sitter/cAST for code, markdown headers for text) and embeds each
+// chunk with the model's plain embedding call, so a non-contextual provider is
+// usable.
+const (
+	ChunkingAuto   = "auto"
+	ChunkingManual = "manual"
+)
+
+// chunking returns the configured chunking mode, defaulting to ChunkingAuto.
+func (o *Options) chunking() string {
+	if o.Chunking == "" {
+		return ChunkingAuto
+	}
+	return o.Chunking
+}
+
+// ValidateChunking checks that the configured chunking mode is known and that
+// the model supports it. It is called before any indexing work so an
+// unsupported combination (auto chunking on a non-contextual model) fails at
+// startup rather than mid-reindex.
+func (o *Options) ValidateChunking() error {
+	switch o.chunking() {
+	case ChunkingManual:
+		return nil
+	case ChunkingAuto:
+		if _, ok := o.contextualModel(); !ok {
+			return fmt.Errorf("index: model %q does not support document auto-chunking; set chunking = %q in .pkb/config.toml or use a contextual embedder", o.Model.ModelName(), ChunkingManual)
+		}
+		return nil
+	default:
+		return fmt.Errorf("index: unknown chunking mode %q (want %q or %q)", o.Chunking, ChunkingAuto, ChunkingManual)
+	}
 }
 
 // contextualModel returns the embedding model as a ContextualEmbeddingModel.
@@ -170,6 +209,9 @@ func writeState(repoRoot string, s State) error {
 // Reindex brings the index in sync with HEAD and, only on success, advances
 // the marker.
 func Reindex(o *Options) (State, error) {
+	if err := o.ValidateChunking(); err != nil {
+		return State{}, err
+	}
 	repoRoot := string(o.Repo.Root)
 
 	treeRef := "HEAD"
@@ -273,15 +315,9 @@ func Reindex(o *Options) (State, error) {
 			if wasIndexed && prevEntry.model == model.ModelName() && prevEntry.sha == blobSha && prevEntry.version == store.MajorVersion {
 				continue
 			}
-			// Every file — code and text alike — is embedded via the model's
-			// whole-document auto-chunk endpoint; a different model previously
-			// embedding this path is handled by overwriting the artifact below
-			// (syncCache reconciles the cache).
-			cm, ok := o.contextualModel()
-			if !ok {
-				return State{}, fmt.Errorf("model %q does not support document auto-chunking required for indexing", model.ModelName())
-			}
-			pf, err := o.prepareFile(path, blobSha, cm)
+			// A different model previously embedding this path is handled by
+			// overwriting the artifact below (syncCache reconciles the cache).
+			pf, err := o.prepare(path, blobSha)
 			if err != nil {
 				return State{}, err
 			}
@@ -450,17 +486,32 @@ func (o *Options) estimate(touched map[paths.GitRootRelativePath]struct{}, treeM
 		if !fromScratch && wasIndexed && prevEntry.model == model.ModelName() && prevEntry.sha == blobSha && prevEntry.version == store.MajorVersion {
 			continue
 		}
-		// Every file — code and text — is sent whole to the contextual
-		// auto-chunk endpoint, so project its embedding tokens from the
-		// whole-file length. Per-chunk reuse no longer applies; a file is either
-		// skipped wholesale (same blob, above) or re-embedded whole. Size the
-		// projection from the recorded blob (not the working tree) so the
-		// estimate matches the content that will actually be embedded.
+		// Size the projection from the recorded blob (not the working tree) so
+		// the estimate matches the content that will actually be embedded.
+		// Per-chunk reuse does not apply in either mode; a file is either skipped
+		// wholesale (same blob, above) or re-embedded whole.
 		content, err := o.Repo.CatBlob(blobSha)
 		if err != nil {
 			return costEstimate{}, err
 		}
 		est.files++
+		if o.chunking() == ChunkingManual {
+			// Manual mode embeds each chunk's contextualized text, which adds a
+			// breadcrumb block per chunk, so count the actual chunk inputs
+			// rather than the raw file size.
+			chunks, err := o.chunkFile(path, content)
+			if err != nil {
+				return costEstimate{}, err
+			}
+			comment := filetype.LineComment(string(path))
+			for _, c := range chunks {
+				est.chunks++
+				est.embedTokens += len(Contextualize(comment, c.HeadingContext, c.Text)) / cost.CharsPerToken
+			}
+			continue
+		}
+		// Auto mode sends every file whole to the contextual auto-chunk
+		// endpoint, so project its embedding tokens from the whole-file length.
 		est.chunks++
 		est.embedTokens += len(content) / cost.CharsPerToken
 	}
@@ -523,10 +574,10 @@ func resolveSpans(path paths.GitRootRelativePath, content []byte, chunks []chunk
 // slices each chunk's text, and re-derives its contextualized form. Positions
 // are computed for code (offset -> line/col) and left file-tagged (zero) for the
 // auto-chunked text path, matching how each path was originally stored.
-func (o *Options) reconstructArtifact(path paths.GitRootRelativePath, a mirror.Artifact) ([]chunk.ChunkInfo, []string, error) {
+func (o *Options) reconstructArtifact(path paths.GitRootRelativePath, a mirror.Artifact) ([]store.ChunkRow, error) {
 	content, err := o.Repo.CatBlob(a.BlobSha)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	spans := make([]byteSpan, len(a.Chunks))
 	for i, c := range a.Chunks {
@@ -534,20 +585,21 @@ func (o *Options) reconstructArtifact(path paths.GitRootRelativePath, a mirror.A
 	}
 	recons, err := Reconstruct(path, content, spans)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	chunks := make([]chunk.ChunkInfo, len(recons))
-	contextualized := make([]string, len(recons))
+	rows := make([]store.ChunkRow, len(recons))
 	for i, rc := range recons {
-		chunks[i] = chunk.ChunkInfo{
+		rows[i] = store.ChunkRow{
 			Text:           rc.Text,
+			Contextualized: rc.Contextualized,
 			HeadingContext: rc.HeadingContext,
-			Start:          rc.Start,
-			End:            rc.End,
+			StartLine:      rc.Start.Line,
+			StartCol:       rc.Start.Col,
+			EndLine:        rc.End.Line,
+			EndCol:         rc.End.Col,
 		}
-		contextualized[i] = rc.Contextualized
 	}
-	return chunks, contextualized, nil
+	return rows, nil
 }
 
 // mirrorTree returns the on-disk mirror tree rooted at the repo root. The tree
@@ -620,7 +672,7 @@ func (o *Options) syncCache(models []embed.EmbeddingModel) error {
 		if !present {
 			continue
 		}
-		chunks, contextualized, err := o.reconstructArtifact(path, a)
+		rows, err := o.reconstructArtifact(path, a)
 		if err != nil {
 			return err
 		}
@@ -628,7 +680,7 @@ func (o *Options) syncCache(models []embed.EmbeddingModel) error {
 		for i, c := range a.Chunks {
 			embeddings[i] = c.Embedding
 		}
-		if err := o.Store.PutFile(string(path), a.ModelName, a.BlobSha, chunks, contextualized, embeddings); err != nil {
+		if err := o.Store.PutFile(string(path), a.ModelName, a.BlobSha, rows, embeddings); err != nil {
 			return err
 		}
 	}
@@ -681,6 +733,111 @@ const (
 	// transformed input under the per-request cap.
 	autoChunkBodyBudget = autoChunkMaxWindowByte - autoChunkPrefixReserveByte
 )
+
+// maxManualBatchChars caps how many characters of contextualized chunk text go
+// into a single EmbedChunks call. Providers cap a request by tokens, not
+// chunks, so the batch is sized by characters; the provider additionally splits
+// by its own per-request chunk-count limit.
+const maxManualBatchChars = 250000
+
+// prepare builds a preparedFile using the configured chunking mode. Both modes
+// produce the same shape — chunks plus their verbatim byte spans in the blob and
+// one embedding each — so everything downstream (writeFile, the mirror tree,
+// syncCache) is mode-agnostic.
+func (o *Options) prepare(path paths.GitRootRelativePath, blobSha string) (*preparedFile, error) {
+	if o.chunking() == ChunkingManual {
+		return o.prepareManual(path, blobSha, o.Model)
+	}
+	cm, ok := o.contextualModel()
+	if !ok {
+		return nil, fmt.Errorf("index: model %q does not support document auto-chunking required for indexing", o.Model.ModelName())
+	}
+	return o.prepareFile(path, blobSha, cm)
+}
+
+// chunkFile chunks a file's content along the appropriate boundaries: code files
+// via tree-sitter/cAST (with a line-based fallback) or the config chunker;
+// text/markdown files via the structural markdown chunker. It is shared by the
+// manual index path and the cost estimator so both see identical chunking.
+func (o *Options) chunkFile(path paths.GitRootRelativePath, content []byte) ([]chunk.ChunkInfo, error) {
+	if o.route(path) == filetype.Code {
+		grammar := filetype.RoutePath(string(path)).Grammar
+		if chunk.IsConfigGrammar(grammar) {
+			return chunk.ChunkConfig(content, grammar, string(path), chunk.TargetChunkSize)
+		}
+		return chunk.ChunkCode(content, grammar, string(path), chunk.TargetChunkSize)
+	}
+	return chunk.ChunkMarkdown(string(content), string(path), chunk.TargetChunkSize), nil
+}
+
+// prepareManual builds a preparedFile by chunking the file locally and embedding
+// each chunk's contextualized text with the model's plain batch call. The
+// chunkers report byte spans directly, so no substring resolution is needed;
+// each span is asserted to slice the blob back to exactly the chunk text that
+// was embedded. Batching is per file, which keeps the per-file atomic write and
+// its crash-safety story intact.
+func (o *Options) prepareManual(path paths.GitRootRelativePath, blobSha string, model embed.EmbeddingModel) (*preparedFile, error) {
+	// Chunk the blob recorded in the tree, never the working tree: the stored
+	// offsets are sliced back out of this same blob at reconstruction time.
+	content, err := o.Repo.CatBlob(blobSha)
+	if err != nil {
+		return nil, err
+	}
+	chunks, err := o.chunkFile(path, content)
+	if err != nil {
+		return nil, err
+	}
+	comment := filetype.LineComment(string(path))
+
+	pf := &preparedFile{path: path, blobSha: blobSha}
+	var inputs []string
+	for i, c := range chunks {
+		if c.Start < 0 || c.End > len(content) || c.Start > c.End {
+			return nil, fmt.Errorf("index: chunk %d of %s has out-of-range span [%d,%d) for %d-byte blob", i, path, c.Start, c.End, len(content))
+		}
+		if string(content[c.Start:c.End]) != c.Text {
+			return nil, fmt.Errorf("index: chunk %d span [%d,%d) of %s does not slice to chunk text", i, c.Start, c.End, path)
+		}
+		text := Contextualize(comment, c.HeadingContext, c.Text)
+		inputs = append(inputs, text)
+		pf.chunks = append(pf.chunks, c)
+		pf.spans = append(pf.spans, [2]int{c.Start, c.End})
+		pf.chars += len(text)
+	}
+
+	for _, batch := range splitBatches(inputs, maxManualBatchChars) {
+		vecs, err := model.EmbedChunks(batch)
+		if err != nil {
+			return nil, err
+		}
+		if len(vecs) != len(batch) {
+			return nil, fmt.Errorf("index: embedding %s: model returned %d vectors for %d chunks", path, len(vecs), len(batch))
+		}
+		pf.embeddings = append(pf.embeddings, vecs...)
+	}
+	return pf, nil
+}
+
+// splitBatches groups texts into consecutive batches whose combined length stays
+// under maxChars. A single text larger than the budget forms its own batch, so
+// every text is always emitted exactly once and order is preserved.
+func splitBatches(texts []string, maxChars int) [][]string {
+	var batches [][]string
+	var cur []string
+	size := 0
+	for _, t := range texts {
+		if len(cur) > 0 && size+len(t) > maxChars {
+			batches = append(batches, cur)
+			cur, size = nil, 0
+		}
+		cur = append(cur, t)
+		size += len(t)
+	}
+	if len(cur) > 0 {
+		batches = append(batches, cur)
+	}
+	return batches
+}
 
 // prepareFile builds a preparedFile for any file — code or text — via the
 // model's whole-document auto-chunking endpoint. PKB does not chunk the file;

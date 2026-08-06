@@ -119,6 +119,64 @@ func (m *MockModel) ChunkCount() int {
 	return m.chunkCount
 }
 
+// NonContextualMockModel is a deterministic embedding model without the
+// contextual auto-chunk capability, so it satisfies EmbeddingModel but not
+// ContextualEmbeddingModel. It wraps MockModel by delegation rather than
+// embedding, since an embedded MockModel would promote EmbedDocument and
+// silently re-satisfy ContextualEmbeddingModel. It backs tests of the manual
+// chunking path and of the startup guard that rejects auto chunking on a plain
+// embedder.
+type NonContextualMockModel struct {
+	mock *MockModel
+
+	mu     sync.Mutex
+	inputs []string
+}
+
+// NewNonContextualMockModel returns a non-contextual mock with the given name
+// and dimensions.
+func NewNonContextualMockModel(name string, dims int) *NonContextualMockModel {
+	return &NonContextualMockModel{mock: NewMockModel(name, dims)}
+}
+
+func (m *NonContextualMockModel) ModelName() string { return m.mock.ModelName() }
+func (m *NonContextualMockModel) Dimensions() int   { return m.mock.Dimensions() }
+
+func (m *NonContextualMockModel) EmbedQuery(query string) (Embedding, error) {
+	return m.mock.EmbedQuery(query)
+}
+
+// EmbedChunk records the embedded text and returns its deterministic vector.
+func (m *NonContextualMockModel) EmbedChunk(chunk string) (Embedding, error) {
+	m.record(chunk)
+	return m.mock.EmbedChunk(chunk)
+}
+
+// EmbedChunks records every embedded text and returns their vectors.
+func (m *NonContextualMockModel) EmbedChunks(chunks []string) ([]Embedding, error) {
+	m.record(chunks...)
+	return m.mock.EmbedChunks(chunks)
+}
+
+func (m *NonContextualMockModel) record(texts ...string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inputs = append(m.inputs, texts...)
+}
+
+// Inputs returns, in order, every text the model was asked to embed as a chunk.
+func (m *NonContextualMockModel) Inputs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.inputs...)
+}
+
+// ChunkCalls returns the number of EmbedChunk+EmbedChunks invocations.
+func (m *NonContextualMockModel) ChunkCalls() int { return m.mock.ChunkCalls() }
+
+// ChunkCount returns the total number of chunks embedded.
+func (m *NonContextualMockModel) ChunkCount() int { return m.mock.ChunkCount() }
+
 // FailingModel wraps a model and fails after FailAfter chunk-batches, used to
 // test partial-run marker safety.
 type FailingModel struct {

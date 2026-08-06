@@ -6,15 +6,17 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/dlants/pkb/internal/chunk"
 	"github.com/dlants/pkb/internal/embed"
 )
 
-func mkChunk(text string) chunk.ChunkInfo {
-	return chunk.ChunkInfo{
-		Text:  text,
-		Start: chunk.Position{Line: 1, Col: 0},
-		End:   chunk.Position{Line: 1, Col: len(text)},
+func mkChunk(text string) ChunkRow {
+	return ChunkRow{
+		Text:           text,
+		Contextualized: text,
+		StartLine:      1,
+		StartCol:       1,
+		EndLine:        1,
+		EndCol:         len(text),
 	}
 }
 
@@ -44,15 +46,13 @@ func emb(t *testing.T, m *embed.MockModel, text string) embed.Embedding {
 
 // putFile (re)indexes a path via PutFile, deriving the contextualized text and
 // embeddings from the supplied chunks.
-func putFile(t *testing.T, s *Store, m *embed.MockModel, path, blobSha string, chunks []chunk.ChunkInfo) {
+func putFile(t *testing.T, s *Store, m *embed.MockModel, path, blobSha string, rows []ChunkRow) {
 	t.Helper()
-	contextualized := make([]string, len(chunks))
-	embeddings := make([]embed.Embedding, len(chunks))
-	for i, c := range chunks {
-		contextualized[i] = c.Text
+	embeddings := make([]embed.Embedding, len(rows))
+	for i, c := range rows {
 		embeddings[i] = emb(t, m, c.Text)
 	}
-	if err := s.PutFile(path, m.ModelName(), blobSha, chunks, contextualized, embeddings); err != nil {
+	if err := s.PutFile(path, m.ModelName(), blobSha, rows, embeddings); err != nil {
 		t.Fatalf("PutFile: %v", err)
 	}
 }
@@ -63,7 +63,7 @@ func TestPutFileLifecycle(t *testing.T) {
 
 	c1 := mkChunk("alpha chunk")
 	c2 := mkChunk("beta chunk")
-	putFile(t, s, m, path, "sha1", []chunk.ChunkInfo{c1, c2})
+	putFile(t, s, m, path, "sha1", []ChunkRow{c1, c2})
 
 	// Indexed file is searchable.
 	res, err := s.Search(m.ModelName(), emb(t, m, "alpha chunk"), 5)
@@ -103,9 +103,9 @@ func TestPutFileReplacesOldChunks(t *testing.T) {
 	s, m := openTestStore(t)
 	path := "doc.md"
 
-	putFile(t, s, m, path, "sha1", []chunk.ChunkInfo{mkChunk("old chunk")})
+	putFile(t, s, m, path, "sha1", []ChunkRow{mkChunk("old chunk")})
 	// Reindex the same path with new content: old chunks must be replaced.
-	putFile(t, s, m, path, "sha2", []chunk.ChunkInfo{mkChunk("new chunk")})
+	putFile(t, s, m, path, "sha2", []ChunkRow{mkChunk("new chunk")})
 
 	st, err := s.Stats(m.ModelName())
 	if err != nil {

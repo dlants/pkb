@@ -109,3 +109,16 @@ awsprofile = "corp"
 	require.Equal(t, Default().Embedding.Dimensions, cfg.Embedding.Dimensions)
 	require.Equal(t, Default().MaxReindexCost, cfg.MaxReindexCost)
 }
+
+func TestLoadChunkingMode(t *testing.T) {
+	require.Equal(t, "auto", Default().Chunking)
+
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"), []byte(`
+chunking = "manual"
+`), 0o644))
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	require.Equal(t, "manual", cfg.Chunking)
+}

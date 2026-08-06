@@ -3,7 +3,9 @@
 // uniform regardless of source language.
 package chunk
 
-// Position is a zero-based line/column location within a file.
+// Position is a zero-based line/column location within a file. It is derived
+// from a byte offset at reconstruction time (see PosFromByte); chunkers
+// themselves report offsets, not positions.
 type Position struct {
 	Line int
 	Col  int
@@ -11,9 +13,11 @@ type Position struct {
 
 // ChunkInfo is the uniform output of every chunker. HeadingContext carries
 // structural breadcrumbs (markdown heading hierarchy or code symbol path).
+// Start/End are the chunk's half-open [Start, End) byte range in the source, so
+// Text is always exactly source[Start:End].
 type ChunkInfo struct {
 	Text           string
 	HeadingContext string
-	Start          Position
-	End            Position
+	Start          int
+	End            int
 }

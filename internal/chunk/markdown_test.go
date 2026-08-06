@@ -42,3 +42,41 @@ func TestChunkMarkdownSplitsLargeBlock(t *testing.T) {
 		t.Fatalf("expected multiple chunks, got %d", len(chunks))
 	}
 }
+
+// Every markdown chunk's span must slice the document back to its text, even
+// when soft splits overlap, so the offsets-only mirror can rehydrate it.
+func TestChunkMarkdownSpansSliceToText(t *testing.T) {
+	big := strings.Repeat("lorem ipsum dolor sit amet ", 40)
+	text := "# Top\n\nintro\n\n## Nested\n\n" + big + "\n\ntail\n"
+	chunks := ChunkMarkdown(text, "doc.md", 200)
+	if len(chunks) < 3 {
+		t.Fatalf("expected several chunks, got %d", len(chunks))
+	}
+	for i, c := range chunks {
+		if text[c.Start:c.End] != c.Text {
+			t.Fatalf("chunk %d span [%d,%d) does not slice to its text", i, c.Start, c.End)
+		}
+	}
+}
+
+// Two chunks may carry identical text (a repeated line) but must always carry
+// distinct offsets — the property substring resolution cannot guarantee.
+func TestChunkMarkdownRepeatedTextDistinctOffsets(t *testing.T) {
+	line := strings.Repeat("same ", 40)
+	text := "# A\n\n" + line + "\n\n# B\n\n" + line + "\n"
+	chunks := ChunkMarkdown(text, "doc.md", 500)
+	if len(chunks) != 2 {
+		t.Fatalf("expected 2 chunks, got %d", len(chunks))
+	}
+	if chunks[0].Text != chunks[1].Text {
+		t.Fatalf("expected identical chunk texts")
+	}
+	if chunks[0].Start == chunks[1].Start {
+		t.Fatalf("repeated text must resolve to distinct offsets: %d", chunks[0].Start)
+	}
+	for i, c := range chunks {
+		if text[c.Start:c.End] != c.Text {
+			t.Fatalf("chunk %d span does not slice to its text", i)
+		}
+	}
+}

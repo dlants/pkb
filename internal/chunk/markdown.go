@@ -7,30 +7,27 @@ const TargetChunkSize = 2000
 
 const characterSplitOverlap = 200
 
+// hardBlock is a heading-delimited region of the document, recorded as its
+// verbatim text plus the byte offset it starts at in the document.
 type hardBlock struct {
 	text           string
-	start          Position
-	end            Position
+	start          int
 	headingContext string
 }
 
+// softChunk is a sub-chunk with its half-open [start, end) byte range in the
+// document (absolute, not relative to the enclosing block).
 type softChunk struct {
 	text  string
-	start Position
-	end   Position
+	start int
+	end   int
 }
 
+// paragraph is a blank-line-delimited run of lines, recorded as its half-open
+// [start, end) byte range within the text it was split from.
 type paragraph struct {
-	lines        []string
-	startLineIdx int
-}
-
-func endPosOfLine(lineNum int, line string) Position {
-	col := len(line)
-	if col == 0 {
-		col = 1
-	}
-	return Position{Line: lineNum, Col: col}
+	start int
+	end   int
 }
 
 type heading struct {
@@ -70,177 +67,160 @@ func getHeadingContext(hierarchy map[int]string) string {
 }
 
 func splitIntoHardBlocks(text string) []hardBlock {
-	lines := strings.Split(text, "\n")
 	var blocks []hardBlock
 	hierarchy := map[int]string{}
 
-	var currentBlock []string
-	blockStartLine := 1
+	blockStart, blockEnd := 0, -1
 	blockHeadingContext := ""
 	inCodeBlock := false
 
-	flushBlock := func(endLineNum int) {
-		if len(currentBlock) > 0 {
-			lastLine := currentBlock[len(currentBlock)-1]
+	addLine := func(lo, hi int) {
+		if blockEnd < 0 {
+			blockStart = lo
+		}
+		blockEnd = hi
+	}
+	flushBlock := func() {
+		if blockEnd >= 0 {
 			blocks = append(blocks, hardBlock{
-				text:           strings.Join(currentBlock, "\n"),
-				start:          Position{Line: blockStartLine, Col: 1},
-				end:            endPosOfLine(endLineNum, lastLine),
+				text:           text[blockStart:blockEnd],
+				start:          blockStart,
 				headingContext: blockHeadingContext,
 			})
-			currentBlock = nil
+			blockEnd = -1
 		}
 	}
 
-	for i, line := range lines {
-		lineNum := i + 1
+	off := 0
+	for _, line := range strings.Split(text, "\n") {
+		lineStart, lineEnd := off, off+len(line)
+		off = lineEnd + 1
 
 		if isCodeFence(line) {
 			inCodeBlock = !inCodeBlock
-			currentBlock = append(currentBlock, line)
+			addLine(lineStart, lineEnd)
 			continue
 		}
 		if inCodeBlock {
-			currentBlock = append(currentBlock, line)
+			addLine(lineStart, lineEnd)
 			continue
 		}
 
 		if h, ok := parseHeading(line); ok {
-			flushBlock(lineNum - 1)
+			flushBlock()
 			hierarchy[h.depth] = h.title
 			for d := h.depth + 1; d <= 6; d++ {
 				delete(hierarchy, d)
 			}
-			currentBlock = []string{line}
-			blockStartLine = lineNum
+			blockStart, blockEnd = lineStart, lineEnd
 			blockHeadingContext = getHeadingContext(hierarchy)
 			continue
 		}
 
-		currentBlock = append(currentBlock, line)
+		addLine(lineStart, lineEnd)
 	}
 
-	flushBlock(len(lines))
+	flushBlock()
 	return blocks
 }
 
-func splitIntoParagraphs(lines []string) []paragraph {
+// splitIntoParagraphs splits text into blank-line-delimited paragraphs,
+// reporting each one's byte range within text.
+func splitIntoParagraphs(text string) []paragraph {
 	var paragraphs []paragraph
-	var current []string
-	startIdx := 0
+	start, end := 0, -1
 
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			if len(current) > 0 {
-				paragraphs = append(paragraphs, paragraph{lines: current, startLineIdx: startIdx})
-				current = nil
-			}
-			startIdx = i + 1
-		} else {
-			current = append(current, line)
+	flush := func() {
+		if end >= 0 {
+			paragraphs = append(paragraphs, paragraph{start: start, end: end})
+			end = -1
 		}
 	}
-	if len(current) > 0 {
-		paragraphs = append(paragraphs, paragraph{lines: current, startLineIdx: startIdx})
+
+	off := 0
+	for _, line := range strings.Split(text, "\n") {
+		lineStart, lineEnd := off, off+len(line)
+		off = lineEnd + 1
+		if strings.TrimSpace(line) == "" {
+			flush()
+			continue
+		}
+		if end < 0 {
+			start = lineStart
+		}
+		end = lineEnd
 	}
+	flush()
 	return paragraphs
 }
 
-func positionAtOffset(text string, start Position, offset int) Position {
-	line := start.Line
-	col := start.Col
-	for i := 0; i < offset && i < len(text); i++ {
-		if text[i] == '\n' {
-			line++
-			col = 1
-		} else {
-			col++
-		}
-	}
-	return Position{Line: line, Col: col}
-}
-
-func splitByCharacters(text string, start Position, maxChunkSize, overlap int) []softChunk {
+// splitByCharacters splits an oversized run of text into overlapping
+// fixed-size windows. base is the byte offset of text within the document, so
+// the returned spans are absolute.
+func splitByCharacters(text string, base, maxChunkSize, overlap int) []softChunk {
 	var chunks []softChunk
 	step := maxChunkSize - overlap
 	if step <= 0 {
 		step = maxChunkSize
 	}
-	i := 0
-	for i < len(text) {
+	for i := 0; i < len(text); i += step {
 		end := i + maxChunkSize
 		if end > len(text) {
 			end = len(text)
 		}
-		chunkText := text[i:end]
-		chunkStart := positionAtOffset(text, start, i)
-		chunkEnd := positionAtOffset(text, start, i+len(chunkText)-1)
-		chunks = append(chunks, softChunk{text: chunkText, start: chunkStart, end: chunkEnd})
-		i += step
+		chunks = append(chunks, softChunk{text: text[i:end], start: base + i, end: base + end})
 	}
 	return chunks
 }
 
-func softSplitBlock(text string, blockStart Position, maxChunkSize int) []softChunk {
+// softSplitBlock packs a block's paragraphs into chunks under maxChunkSize,
+// character-splitting any single paragraph that is itself oversized. base is
+// the block's byte offset in the document; every returned span is absolute and
+// slices the document back to the chunk's text verbatim.
+func softSplitBlock(text string, base, maxChunkSize int) []softChunk {
 	if len(text) <= maxChunkSize {
-		lines := strings.Split(text, "\n")
-		lastLine := lines[len(lines)-1]
-		return []softChunk{{
-			text:  text,
-			start: blockStart,
-			end:   endPosOfLine(blockStart.Line+len(lines)-1, lastLine),
-		}}
+		return []softChunk{{text: text, start: base, end: base + len(text)}}
 	}
 
 	var chunks []softChunk
-	lines := strings.Split(text, "\n")
-	paragraphs := splitIntoParagraphs(lines)
+	paragraphs := splitIntoParagraphs(text)
 
-	var currentParas []paragraph
+	curStart, curEnd := 0, -1
 	currentSize := 0
 
 	flushChunk := func() {
-		if len(currentParas) == 0 {
+		if curEnd < 0 {
 			return
 		}
-		var chunkLines []string
-		for i, p := range currentParas {
-			if i > 0 {
-				chunkLines = append(chunkLines, "")
-			}
-			chunkLines = append(chunkLines, p.lines...)
-		}
-		startLine := blockStart.Line + currentParas[0].startLineIdx
-		lastPara := currentParas[len(currentParas)-1]
-		endLineIdx := lastPara.startLineIdx + len(lastPara.lines) - 1
-		endLine := blockStart.Line + endLineIdx
 		chunks = append(chunks, softChunk{
-			text:  strings.Join(chunkLines, "\n"),
-			start: Position{Line: startLine, Col: 1},
-			end:   endPosOfLine(endLine, lastPara.lines[len(lastPara.lines)-1]),
+			text:  text[curStart:curEnd],
+			start: base + curStart,
+			end:   base + curEnd,
 		})
-		currentParas = nil
+		curEnd = -1
 		currentSize = 0
 	}
 
 	for _, para := range paragraphs {
-		paraText := strings.Join(para.lines, "\n")
+		paraText := text[para.start:para.end]
 		addedSize := len(paraText)
-		if len(currentParas) > 0 {
+		if curEnd >= 0 {
 			addedSize += 2
 		}
 
-		if currentSize+addedSize > maxChunkSize && len(currentParas) > 0 {
+		if currentSize+addedSize > maxChunkSize && curEnd >= 0 {
 			flushChunk()
 		}
 
 		if len(paraText) <= maxChunkSize {
-			currentParas = append(currentParas, para)
+			if curEnd < 0 {
+				curStart = para.start
+			}
+			curEnd = para.end
 			currentSize += addedSize
 		} else {
 			flushChunk()
-			paraStart := Position{Line: blockStart.Line + para.startLineIdx, Col: 1}
-			chunks = append(chunks, splitByCharacters(paraText, paraStart, maxChunkSize, characterSplitOverlap)...)
+			chunks = append(chunks, splitByCharacters(paraText, base+para.start, maxChunkSize, characterSplitOverlap)...)
 		}
 	}
 
@@ -303,12 +283,11 @@ func ChunkMarkdown(text string, pathContext string, maxChunkSize int) []ChunkInf
 		firstLine := strings.SplitN(blockText, "\n", 2)[0]
 		if _, ok := parseHeading(firstLine); ok {
 			newlineIdx := strings.Index(blockText, "\n")
-			if newlineIdx != -1 {
-				blockText = blockText[newlineIdx+1:]
-				blockStart = Position{Line: block.start.Line + 1, Col: 1}
-			} else {
+			if newlineIdx == -1 {
 				continue
 			}
+			blockText = blockText[newlineIdx+1:]
+			blockStart += newlineIdx + 1
 		}
 
 		if strings.TrimSpace(blockText) == "" {

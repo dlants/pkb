@@ -81,7 +81,7 @@ Invariants:
   - `embed.Build("bedrock", ...)` result does **not** satisfy `ContextualEmbeddingModel` (type assertion is false) — this is the property the mode guard depends on.
   - Config round-trip: a `.pkb/config.toml` with `provider = "bedrock"`, `awsregion`, `awsprofile` loads those values; omitted fields keep defaults.
 
-## manual chunking path
+## manual chunking path — DONE (Stage 2 commit)
 
 - Goal: with `chunking = "manual"`, reindex chunks code via tree-sitter/cAST and markdown via headers, embeds through `EmbedChunks`, and writes the same offsets-only mirror artifacts the auto path writes. `chunking = "auto"` is byte-for-byte unchanged.
 - Work: add `Config.Chunking` + `Options.Chunking` (default `"auto"`, validated at startup against model capability); change `chunk.ChunkInfo.Start/End` to byte offsets and drop the line/col plumbing from `markdown.go`; restore `chunkFile` dispatch; add `prepareManual` with per-file batched `EmbedChunks`; branch in the reindex loop at `manager.go:264`; update `estimate` to count manual-mode tokens from the contextualized chunk texts rather than raw file size.
@@ -93,6 +93,14 @@ Invariants:
   - `chunking = "auto"` with a non-contextual model fails at startup with a clear error and writes nothing.
   - Existing auto-path tests (`TestPrepareFileBacksOffOnTokenLimit`, `TestContextualizeTextRoutesTextThroughEmbedDocument`, mirror-tree tests) still pass unmodified.
   - A non-contextual mock (new `embed.NewNonContextualMockModel`, or `MockModel` with contextual support suppressed) is needed for these; the current `MockModel` implements `EmbedDocument`.
+
+- Deviations:
+  - `ChunkInfo.Start/End` are now `int` byte offsets, which meant `store.PutFile` could no longer read line/col off a chunk. It now takes a new `store.ChunkRow` (text + contextualized text + breadcrumb + line/col), built in `reconstructArtifact` from `Reconstruct`'s output; `chunk.Position`/`PosFromByte` survive only on that reconstruction path. This also collapsed `PutFile`'s parallel `chunks`/`contextualized` slices into one argument.
+  - Mode validation lives in `(*Options).ValidateChunking`, called both from `main.setup` (startup) and at the top of `Reindex` (so tests constructing `Options` directly get the same guard). It also rejects an unknown mode string. The old unconditional contextual-model check in `main.setup` is gone.
+  - `prepare` dispatches on mode and is the single call site in the reindex loop; `prepareFile` (auto) is untouched. `splitBatches` caps a batch by `maxManualBatchChars = 250000`; per-request chunk-count caps stay the provider's business (bedrock splits at 96 internally).
+  - `resolveSpans` is now only exercised by `reconstruct_test.go`; it was left in place rather than deleted since the auto path's inline window resolution still mirrors it.
+  - Markdown/code chunk texts are now sliced from the source rather than re-joined from lines, so a run of several blank lines between paragraphs is preserved verbatim instead of being normalized to one. This is what makes the span-slices-to-text invariant hold.
+  - `embed.NonContextualMockModel` wraps `MockModel` by delegation, not embedding: an embedded `*MockModel` would promote `EmbedDocument` and silently re-satisfy `ContextualEmbeddingModel`, defeating the guard the tests assert. It also records every text it was asked to embed (`Inputs()`).
 
 ## mode invalidation and version bump
 

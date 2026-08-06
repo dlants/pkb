@@ -77,14 +77,9 @@ func TestMarkdownBreadcrumbBeforeAnyHeading(t *testing.T) {
 	}
 }
 
-func TestPosFromByteMatchesPositionAtOffset(t *testing.T) {
+func TestPosFromByte(t *testing.T) {
 	src := "ab\ncde\nf"
-	off := strings.Index(src, "cde")
-	got := PosFromByte([]byte(src), off)
-	want := positionAtOffset(src, Position{Line: 1, Col: 1}, off)
-	if got != want {
-		t.Fatalf("pos mismatch: got %+v want %+v", got, want)
-	}
+	got := PosFromByte([]byte(src), strings.Index(src, "cde"))
 	if got.Line != 2 || got.Col != 1 {
 		t.Fatalf("unexpected pos %+v", got)
 	}

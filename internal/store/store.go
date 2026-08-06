@@ -14,7 +14,6 @@ import (
 	sqlite_vec "github.com/asg017/sqlite-vec-go-bindings/cgo"
 	_ "github.com/mattn/go-sqlite3"
 
-	"github.com/dlants/pkb/internal/chunk"
 	"github.com/dlants/pkb/internal/embed"
 )
 
@@ -189,13 +188,26 @@ func deleteFileTx(tx *sql.Tx, path, modelName string) error {
 	return err
 }
 
+// ChunkRow is a single chunk's cache row: the text actually embedded, its
+// display/situating context, and its line/col extent (derived from the stored
+// byte offsets at reconstruction time).
+type ChunkRow struct {
+	Text           string
+	Contextualized string
+	HeadingContext string
+	StartLine      int
+	StartCol       int
+	EndLine        int
+	EndCol         int
+}
+
 // PutFile (re)indexes a single file in one transaction: it deletes any existing
 // rows for the path, inserts the file row recording the new blob sha, then
 // inserts every chunk (with its vector). Because the whole write is a single
 // transaction, a crash leaves the previously committed state intact, so the
 // file is simply reindexed on the next run; expensive embedding work has
 // already been done in memory by the caller before this is invoked.
-func (s *Store) PutFile(path, modelName, blobSha string, chunks []chunk.ChunkInfo, contextualized []string, embeddings []embed.Embedding) error {
+func (s *Store) PutFile(path, modelName, blobSha string, rows []ChunkRow, embeddings []embed.Embedding) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -218,11 +230,11 @@ func (s *Store) PutFile(path, modelName, blobSha string, chunks []chunk.ChunkInf
 	}
 
 	vec := vecTableName(modelName, MajorVersion)
-	for i, c := range chunks {
+	for i, c := range rows {
 		cres, err := tx.Exec(
 			`INSERT INTO chunks (file_id, text, contextualized_text, heading_context, start_line, start_col, end_line, end_col)
 			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			fileID, c.Text, contextualized[i], c.HeadingContext, c.Start.Line, c.Start.Col, c.End.Line, c.End.Col)
+			fileID, c.Text, c.Contextualized, c.HeadingContext, c.StartLine, c.StartCol, c.EndLine, c.EndCol)
 		if err != nil {
 			return err
 		}

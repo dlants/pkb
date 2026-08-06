@@ -34,6 +34,12 @@ type ModelConfig struct {
 type Config struct {
 	// Embedding selects the model used to embed all files (code and text).
 	Embedding ModelConfig `toml:"embedding"`
+	// Chunking selects how files are split before embedding: "auto" sends each
+	// whole file to the model's contextual auto-chunk endpoint (requires a
+	// contextual embedder), while "manual" chunks locally via tree-sitter/cAST
+	// for code and markdown headers for text, so any plain embedding model
+	// (e.g. bedrock/Cohere) can be used.
+	Chunking string `toml:"chunking"`
 	// ExtOverrides maps a file extension (including the leading dot) to a
 	// file-type name ("code" or "text").
 	ExtOverrides map[string]string `toml:"extOverrides"`
@@ -57,6 +63,7 @@ func Default() Config {
 			Model:      "voyage-context-3",
 			Dimensions: 256,
 		},
+		Chunking:       "auto",
 		MaxReindexCost: 5.0,
 	}
 }

@@ -913,8 +913,12 @@ func TestPrepareFileMapsMultiWindowChunksToRawSpans(t *testing.T) {
 
 	// Reconstruction over the stored offsets yields correct header breadcrumbs
 	// for a multi-window file (a later section is contextualized by its heading).
-	_, contextualized, err := o.reconstructArtifact("big.md", a)
+	rows, err := o.reconstructArtifact("big.md", a)
 	require.NoError(t, err)
+	var contextualized []string
+	for _, r := range rows {
+		contextualized = append(contextualized, r.Contextualized)
+	}
 	joined := strings.Join(contextualized, "\n")
 	require.Contains(t, joined, "## Section", "reconstructed chunks carry their header breadcrumb")
 }

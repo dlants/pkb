@@ -20,8 +20,14 @@ func TestChunkCodeTwoFunctions(t *testing.T) {
 	if chunks[1].HeadingContext != "a/b.ts > function bar" {
 		t.Fatalf("chunk1 ctx=%q", chunks[1].HeadingContext)
 	}
-	if chunks[0].Start.Line != 1 || chunks[1].Start.Line != 5 {
-		t.Fatalf("positions: %+v %+v", chunks[0].Start, chunks[1].Start)
+	if startLine(src, chunks[0]) != 1 || startLine(src, chunks[1]) != 5 {
+		t.Fatalf("start lines: %d %d", startLine(src, chunks[0]), startLine(src, chunks[1]))
+	}
+	// Offsets are load-bearing: every chunk must slice its source back verbatim.
+	for i, c := range chunks {
+		if src[c.Start:c.End] != c.Text {
+			t.Fatalf("chunk %d span [%d,%d) does not slice to its text", i, c.Start, c.End)
+		}
 	}
 }
 
@@ -82,11 +88,11 @@ func TestChunkCodeOversizedClassEmitsHeaderChunk(t *testing.T) {
 	if strings.Contains(header.Text, "this.x") {
 		t.Fatalf("header chunk should not include method bodies: %q", header.Text)
 	}
-	if header.Start.Line != 1 || header.Start.Col != 1 {
-		t.Fatalf("header start = %+v, want line 1 col 1", header.Start)
+	if header.Start != 0 {
+		t.Fatalf("header start = %d, want 0", header.Start)
 	}
-	if header.End.Line != 2 {
-		t.Fatalf("header end = %+v, want line 2 (end of `class Foo {`)", header.End)
+	if got := PosFromByte([]byte(src), header.End).Line; got != 2 {
+		t.Fatalf("header end line = %d, want 2 (end of `class Foo {`)", got)
 	}
 }
 
@@ -112,8 +118,8 @@ func TestChunkCodeOversizedClassHeaderChunkNoDoc(t *testing.T) {
 	if strings.Contains(header.Text, "this.x") {
 		t.Fatalf("header chunk should not include method bodies: %q", header.Text)
 	}
-	if header.Start.Line != 1 || header.Start.Col != 1 {
-		t.Fatalf("header start = %+v, want line 1 col 1", header.Start)
+	if header.Start != 0 {
+		t.Fatalf("header start = %d, want 0", header.Start)
 	}
 }
 
@@ -184,8 +190,8 @@ func TestChunkCodeDocCommentAttachedToDecl(t *testing.T) {
 	if !strings.Contains(fooChunk.Text, "// Foo does a thing.") {
 		t.Fatalf("expected doc comment in Foo chunk, got %q", fooChunk.Text)
 	}
-	if fooChunk.Start.Line != 3 {
-		t.Fatalf("expected Foo chunk to start at doc comment (line 3), got %d", fooChunk.Start.Line)
+	if got := startLine(src, *fooChunk); got != 3 {
+		t.Fatalf("expected Foo chunk to start at doc comment (line 3), got %d", got)
 	}
 }
 
@@ -479,4 +485,9 @@ func breadcrumbs(chunks []ChunkInfo) []string {
 		out[i] = c.HeadingContext
 	}
 	return out
+}
+
+// startLine is the 1-based line the chunk's byte offset falls on in src.
+func startLine(src string, c ChunkInfo) int {
+	return PosFromByte([]byte(src), c.Start).Line
 }
