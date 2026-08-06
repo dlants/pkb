@@ -8,9 +8,9 @@ grammars via cgo.
 
 ## Providers
 
-PKB uses a pluggable **embedding** model (all files) and an optional **inference** model (augments markdown/text chunks before embedding; code is never augmented). Both are selected in `.pkb/config.toml` via `[embedding]` / `[inference]` blocks. Providers: `bedrock` (corporate default — Cohere embed-v4 - Claude Haiku, IAM creds), `openai`/`openai-compatible` (OpenAI cloud or local servers like Ollama via `baseurl`), `gemini`, `none` (inference only — disables augmentation), and `mock` (tests). HTTP providers read the API key from the env var named by `apikeyenv` (`OPENAI_API_KEY` / `GEMINI_API_KEY` defaults). See README.md for the full config reference.
+PKB uses a single pluggable **embedding** model, selected in `.pkb/config.toml` via the `[embedding]` block. Providers: `voyage` (default — `voyage-context-*` contextual models, `VOYAGE_API_KEY`), `bedrock` (Cohere embeddings on Amazon Bedrock via IAM creds, `awsregion`/`awsprofile`), and `mock` (tests). There is no inference/augmentation model: chunks are embedded as-is. See README.md for the full config reference.
 
-Optional **contextualized text** path: setting `contextualizeText = true` in `[embedding]` (Voyage `voyage-context-4` only) makes text files skip PKB chunking + LLM augmentation and go whole to Voyage's `/v1/contextualizedembeddings` auto-chunk endpoint (large files split into ~120K-token windows with 10K overlap, chunks deduped by text). Code stays on the isolated AST+breadcrumb path; both regimes share one vec table under the same model id + dimension (no `ModelName` suffix, no `MajorVersion` bump). Mode is recorded per file as the `autochunk` minor_spec marker so flipping the option re-embeds only the affected text files (via `touchedPaths` mode-flip detection). Cost estimation (`internal/cost`) prices `voyage-context-4` (0.12) / `voyage-context-3` (0.18) and drops inference tokens for auto-chunk text files.
+Two **chunking modes**, selected by the top-level `chunking` key (default `"auto"`). In `"auto"`, text files skip PKB chunking and go whole to Voyage's `/v1/contextualizedembeddings` auto-chunk endpoint (large files split into ~120K-token windows with 10K overlap, chunks deduped by text); this requires a `ContextualEmbeddingModel` and fails fast at startup otherwise. In `"manual"`, PKB chunks everything itself (markdown headings for text) and embeds via the plain `EmbedChunks` batch API, so any provider works — this is the mode for bedrock/Cohere. Code always takes the AST+breadcrumb path in both modes. The mode is recorded per file in the mirror artifact (`mirror.Artifact.Chunking`), so flipping it re-embeds the affected files.
 
 ## Storage (mirror tree + SQLite cache)
 
@@ -55,6 +55,8 @@ This repo dogfoods its own pkb setup. The `pkb` binary lives at the repo root (`
 ```
 
 Each result is a scored snippet with its file path — treat it as a pointer and open the file to read the real code. The index reflects the last indexed commit, not your working tree; don't worry about reindexing local changes, the pre-commit hook handles it.
+
+Note: `store.MajorVersion` was bumped to 11 by the manual-chunking work, so the committed `.pkb/index` tree is stale and a full re-embed (one `pkb reindex` with `VOYAGE_API_KEY` set) is needed to refresh it.
 
 <system_reminder>
 For exploratory / orientation questions about this codebase ("where is X handled?", "how does Y work?"), use `./pkb search` rather than grepping with `rg`. Reserve `rg` for exact symbol/string lookups.

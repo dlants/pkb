@@ -78,12 +78,12 @@ go build -o pkb .
 
 # Configuration
 
-PKB uses a single **embedding** model to embed all files. Only providers that support contextualized whole-document embeddings are supported for text, which today means **Voyage** (`voyage-context-*`). A deterministic `mock` model is available for tests.
+PKB uses a single **embedding** model to embed all files, and one of two **chunking modes** (`chunking` in `.pkb/config.toml`):
 
-- **Text files** are sent whole (or in ~120K-token windows with 10K-token overlap for large files) to Voyage's contextualized-embeddings endpoint with auto-chunking on; Voyage picks the chunk boundaries and injects document context into each vector.
-- **Code files** are chunked along AST boundaries with breadcrumb heading context and embedded with the same Voyage model.
+- `auto` (default) — text files are sent whole (or in ~120K-token windows with 10K-token overlap for large files) to the model's contextualized-embeddings endpoint with auto-chunking on; the model picks the chunk boundaries and injects document context into each vector. This requires a provider that supports contextualized whole-document embeddings, which today means **Voyage** (`voyage-context-*`); `pkb` fails fast at startup otherwise. Code files are chunked along AST boundaries with breadcrumb heading context and embedded with the same model.
+- `manual` — PKB does all the chunking itself: code along AST boundaries (tree-sitter + cAST) with breadcrumb heading context, text along markdown headings. Chunks are embedded in batches through the plain embeddings API, so this mode works with any provider, including **Bedrock/Cohere**.
 
-The default configuration uses **Voyage AI** embeddings (`voyage-context-3`, authenticated with `VOYAGE_API_KEY`).
+The default configuration uses **Voyage AI** embeddings (`voyage-context-4`, authenticated with `VOYAGE_API_KEY`) in `auto` mode. A deterministic `mock` model is available for tests.
 
 The repo-root `.pkb/config.toml` selects the embedding model. Any unset field falls back to defaults, and a missing file uses defaults entirely.
 
@@ -91,6 +91,7 @@ PKB indexes `HEAD` by default, or the staging area with `--staged` (used by the 
 
 ```toml
 exclude = ["node_modules", "dist", "vendor/generated"]
+chunking = "auto"
 
 [embedding]
 provider = "voyage"
@@ -103,9 +104,12 @@ apikeyenv = "VOYAGE_API_KEY"
 ```
 
 - `provider`: the embedding backend. Supported values:
-  - `voyage`: Voyage AI (`{baseurl}/v1/contextualizedembeddings`). Default (and only) real provider; the configured model must be a contextual model (`voyage-context-*`). Chunks and queries are tagged with Voyage's `document`/`query` input types.
+  - `voyage`: Voyage AI (`{baseurl}/v1/contextualizedembeddings`). The default, and the only provider that supports `chunking = "auto"`; in that mode the configured model must be a contextual model (`voyage-context-*`). Chunks and queries are tagged with Voyage's `document`/`query` input types.
+  - `bedrock`: Amazon Bedrock with Cohere embeddings (e.g. `cohere.embed-v4:0`), authenticated with IAM credentials from the AWS shared config. Requires `chunking = "manual"`.
   - `mock`: deterministic, for tests.
-- `model`: the embedding model id. Must implement contextual whole-document embeddings — `pkb` fails fast at startup otherwise.
+- `chunking`: `auto` (default) or `manual`. See above; `auto` requires a contextual model and `pkb` fails fast at startup otherwise. Changing this re-embeds every file, since the chunk boundaries change.
+- `model`: the embedding model id.
+- `awsregion` / `awsprofile`: Bedrock only — the AWS region (default `us-east-1`) and shared-config profile (empty means the default credential chain).
 - `baseurl`: API base URL for the Voyage endpoint (defaults to `https://api.voyageai.com`).
 - `apikeyenv`: name of the environment variable holding the API key (defaults to `VOYAGE_API_KEY`).
 - `dimensions`: embedding width. `voyage-context-*` models are Matryoshka, so they support 256/512/1024/2048; lower means smaller/faster with minor quality loss (default 256). Changing this re-keys the index; delete `.pkb/state.toml` and run `pkb reindex` to rebuild.

@@ -1,4 +1,5 @@
 maxReindexCost = 5.0
+chunking = "auto"
 
 [embedding]
 provider = "voyage"
