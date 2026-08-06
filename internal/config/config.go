@@ -17,6 +17,11 @@ type ModelConfig struct {
 	Provider   string `toml:"provider"`
 	Model      string `toml:"model"`
 	Dimensions int    `toml:"dimensions"`
+	// Region is the AWS region for the Bedrock provider (default us-east-1).
+	Region string `toml:"awsregion"`
+	// Profile is the shared-config AWS profile for the Bedrock provider; empty
+	// uses the default credential chain.
+	Profile string `toml:"awsprofile"`
 	// BaseURL is the API base URL for the Voyage endpoint (defaults to Voyage's
 	// public API when empty).
 	BaseURL string `toml:"baseurl"`

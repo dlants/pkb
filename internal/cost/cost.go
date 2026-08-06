@@ -20,6 +20,8 @@ func perMillion(d float64) float64 { return d / 1_000_000 }
 var embeddingPricesPerM = map[string]float64{
 	"voyage-context-4": 0.12,
 	"voyage-context-3": 0.18,
+	"embed-v4":         0.12,
+	"embed-english":    0.10,
 }
 
 // fallbackEmbeddingPerM is a conservative input price for an unknown embedding

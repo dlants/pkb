@@ -88,3 +88,24 @@ func TestRootConfigIsIgnored(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Default(), cfg)
 }
+
+func TestLoadBedrockFields(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".pkb"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".pkb", "config.toml"), []byte(`
+[embedding]
+provider = "bedrock"
+model = "cohere.embed-v4:0"
+awsregion = "us-west-2"
+awsprofile = "corp"
+`), 0o644))
+
+	cfg, err := Load(dir)
+	require.NoError(t, err)
+	require.Equal(t, "bedrock", cfg.Embedding.Provider)
+	require.Equal(t, "us-west-2", cfg.Embedding.Region)
+	require.Equal(t, "corp", cfg.Embedding.Profile)
+	// Unset fields keep their defaults.
+	require.Equal(t, Default().Embedding.Dimensions, cfg.Embedding.Dimensions)
+	require.Equal(t, Default().MaxReindexCost, cfg.MaxReindexCost)
+}
