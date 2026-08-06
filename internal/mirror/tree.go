@@ -43,6 +43,7 @@ type Entry struct {
 	BlobSha   string
 	ModelName string
 	Version   int
+	Chunking  string
 	Chunks    int
 }
 
@@ -71,7 +72,7 @@ func (t *Tree) List() (map[paths.GitRootRelativePath]Entry, error) {
 		}
 		relOS := strings.TrimSuffix(strings.TrimPrefix(p, dir+string(filepath.Separator)), MetaExt)
 		rel := paths.GitRootRelativePath(filepath.ToSlash(relOS))
-		out[rel] = Entry{BlobSha: a.BlobSha, ModelName: a.ModelName, Version: a.Version, Chunks: len(a.Chunks)}
+		out[rel] = Entry{BlobSha: a.BlobSha, ModelName: a.ModelName, Version: a.Version, Chunking: a.Chunking, Chunks: len(a.Chunks)}
 		return nil
 	})
 	if err != nil {

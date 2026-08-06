@@ -102,7 +102,7 @@ Invariants:
   - Markdown/code chunk texts are now sliced from the source rather than re-joined from lines, so a run of several blank lines between paragraphs is preserved verbatim instead of being normalized to one. This is what makes the span-slices-to-text invariant hold.
   - `embed.NonContextualMockModel` wraps `MockModel` by delegation, not embedding: an embedded `*MockModel` would promote `EmbedDocument` and silently re-satisfy `ContextualEmbeddingModel`, defeating the guard the tests assert. It also records every text it was asked to embed (`Inputs()`).
 
-## mode invalidation and version bump
+## mode invalidation and version bump — DONE (Stage 3 commit)
 
 - Goal: flipping `chunking` re-embeds affected files; stale-mode artifacts are reported by `healthcheck`.
 - Work: `mirror.Artifact.Chunking` + `metaFile` field; thread through `writeFile`, `treeIndexed`, `indexedEntry`, `touchedPaths`, the skip check, and `Healthcheck`; bump `store.MajorVersion` to 11.
@@ -110,6 +110,12 @@ Invariants:
   - Reindex in `auto`, flip config to `manual`, reindex again: every file is re-embedded (mock call counts) and the artifacts' recorded mode is `manual`; flipping back re-embeds again.
   - Reindex twice in the same mode: zero embedding calls on the second run and no change to `.meta`/`.vec` bytes.
   - `healthcheck` flags an artifact whose recorded mode differs from the configured one.
+
+- Deviations:
+  - The three-way staleness comparison (model/sha/version/mode) is now one helper, `indexedEntry.reusable(model, blobSha, chunking)`, shared by `touchedPaths`, the reindex skip check, and `estimate`, so the modes can't drift apart between call sites.
+  - `syncCache` keys cache reuse on (model, blob sha), which is unchanged when only the mode flips, so `Reindex` now deletes the file's cache row right after `writeFile`; the subsequent `syncCache` reloads it from the rewritten artifact. Without this the derived SQLite rows would keep the old mode's chunk boundaries.
+  - `mirror.Tree.List`'s `Entry` gained `Chunking` so staleness can be decided from `.meta` alone (no artifact load).
+  - Tests live in `internal/index/mode_invalidation_test.go` and use the contextual `MockModel` (it satisfies both paths, so the flip is the only variable).
 
 ## docs and dogfooding
 

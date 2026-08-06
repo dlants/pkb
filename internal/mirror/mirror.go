@@ -54,7 +54,11 @@ type Artifact struct {
 	// bumps it, so a mismatch marks the artifact stale and forces a re-embed
 	// even when the source blob is unchanged.
 	Version int
-	Chunks  []Chunk
+	// Chunking is the chunking mode that produced these chunks ("auto" or
+	// "manual"). It is part of the artifact's staleness identity: flipping the
+	// mode changes what was embedded even when the blob and model are unchanged.
+	Chunking string
+	Chunks   []Chunk
 }
 
 // metaFile is the canonical JSON shape of the .meta file. Field order is fixed
@@ -64,6 +68,7 @@ type metaFile struct {
 	BlobSha   string      `json:"blobSha"`
 	ModelName string      `json:"modelName"`
 	Version   int         `json:"version"`
+	Chunking  string      `json:"chunking"`
 	Chunks    []metaChunk `json:"chunks"`
 }
 
@@ -83,6 +88,7 @@ func EncodeMeta(a Artifact) ([]byte, error) {
 		BlobSha:   a.BlobSha,
 		ModelName: a.ModelName,
 		Version:   a.Version,
+		Chunking:  a.Chunking,
 		Chunks:    make([]metaChunk, len(a.Chunks)),
 	}
 	for i, c := range a.Chunks {
@@ -184,6 +190,7 @@ func DecodeMeta(b []byte) (Artifact, error) {
 		BlobSha:   m.BlobSha,
 		ModelName: m.ModelName,
 		Version:   m.Version,
+		Chunking:  m.Chunking,
 		Chunks:    make([]Chunk, len(m.Chunks)),
 	}
 	for i, mc := range m.Chunks {

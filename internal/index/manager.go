@@ -312,7 +312,7 @@ func Reindex(o *Options) (State, error) {
 			// against the same blob. Because each file is written in a single
 			// transaction, a recorded file row always reflects a fully indexed
 			// file.
-			if wasIndexed && prevEntry.model == model.ModelName() && prevEntry.sha == blobSha && prevEntry.version == store.MajorVersion {
+			if wasIndexed && prevEntry.reusable(model.ModelName(), blobSha, o.chunking()) {
 				continue
 			}
 			// A different model previously embedding this path is handled by
@@ -322,6 +322,12 @@ func Reindex(o *Options) (State, error) {
 				return State{}, err
 			}
 			if err := o.writeFile(pf, model); err != nil {
+				return State{}, err
+			}
+			// syncCache keys reuse on (model, blob sha), which is unchanged when
+			// only the chunking mode flips; drop the cache row so the rewritten
+			// artifact is reloaded.
+			if err := o.Store.DeleteFile(string(path), model.ModelName()); err != nil {
 				return State{}, err
 			}
 			report(pf)
@@ -443,7 +449,7 @@ func (o *Options) touchedPaths(treeMap map[paths.GitRootRelativePath]string, ind
 			continue
 		}
 		entry, wasIndexed := indexed[path]
-		if !wasIndexed || entry.sha != blobSha || entry.version != store.MajorVersion {
+		if !wasIndexed || !entry.reusable(entry.model, blobSha, o.chunking()) {
 			touched[path] = struct{}{}
 		}
 	}
@@ -483,7 +489,7 @@ func (o *Options) estimate(touched map[paths.GitRootRelativePath]struct{}, treeM
 			continue
 		}
 		prevEntry, wasIndexed := indexed[path]
-		if !fromScratch && wasIndexed && prevEntry.model == model.ModelName() && prevEntry.sha == blobSha && prevEntry.version == store.MajorVersion {
+		if !fromScratch && wasIndexed && prevEntry.reusable(model.ModelName(), blobSha, o.chunking()) {
 			continue
 		}
 		// Size the projection from the recorded blob (not the working tree) so
@@ -630,7 +636,7 @@ func (o *Options) treeIndexed(models []embed.EmbeddingModel) (map[paths.GitRootR
 		if _, ok := active[e.ModelName]; !ok {
 			continue
 		}
-		out[path] = indexedEntry{model: e.ModelName, sha: e.BlobSha, version: e.Version}
+		out[path] = indexedEntry{model: e.ModelName, sha: e.BlobSha, version: e.Version, chunking: e.Chunking}
 	}
 	return out, nil
 }
@@ -1176,6 +1182,7 @@ func (o *Options) writeFile(pf *preparedFile, model embed.EmbeddingModel) error 
 		BlobSha:   pf.blobSha,
 		ModelName: model.ModelName(),
 		Version:   store.MajorVersion,
+		Chunking:  o.chunking(),
 		Chunks:    make([]mirror.Chunk, len(pf.chunks)),
 	}
 	for i := range pf.chunks {
@@ -1222,9 +1229,16 @@ func metaBlock(comment, s string) string {
 // reindex skip decision treat a format bump as staleness even when the blob is
 // unchanged.
 type indexedEntry struct {
-	model   string
-	sha     string
-	version int
+	model    string
+	sha      string
+	version  int
+	chunking string
+}
+
+// reusable reports whether the entry can be reused as-is: same model, blob,
+// storage version, and chunking mode.
+func (e indexedEntry) reusable(model, blobSha, chunking string) bool {
+	return e.model == model && e.sha == blobSha && e.version == store.MajorVersion && e.chunking == chunking
 }
 
 // HealthIssue is a single discrepancy found by Healthcheck. Path is the
@@ -1304,7 +1318,7 @@ func Healthcheck(o *Options) (HealthReport, error) {
 		if _, ok := active[e.ModelName]; !ok {
 			continue
 		}
-		indexed[path] = indexedEntry{model: e.ModelName, sha: e.BlobSha, version: e.Version}
+		indexed[path] = indexedEntry{model: e.ModelName, sha: e.BlobSha, version: e.Version, chunking: e.Chunking}
 		rep.IndexedFiles++
 		rep.IndexedChunks += e.Chunks
 	}
@@ -1320,6 +1334,9 @@ func Healthcheck(o *Options) (HealthReport, error) {
 		}
 		if e.version != store.MajorVersion {
 			rep.addf(string(path), "stale format: artifact version %d, current %d", e.version, store.MajorVersion)
+		}
+		if e.chunking != o.chunking() {
+			rep.addf(string(path), "stale chunking mode: artifact %q, configured %q", e.chunking, o.chunking())
 		}
 	}
 	for path := range indexed {
