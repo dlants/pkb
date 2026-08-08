@@ -55,9 +55,9 @@ func ChunkCode(content []byte, grammar, pathContext string, maxChunkSize int) ([
 		pathContext: pathContext,
 		winStart:    -1,
 		longLines:   computeLongLines(content, maxChunkSize),
-		emittedLong: map[int]bool{},
+		emittedLong: map[RawOffset]bool{},
 	}
-	sw.sweepChildren(root, int(root.StartByte()))
+	sw.sweepChildren(root, RawOffset(root.StartByte()))
 	sw.flush()
 	if len(sw.out) == 0 {
 		return lineChunks(content, pathContext, maxChunkSize), nil
@@ -114,7 +114,7 @@ func NewCodeBreadcrumber(content []byte, grammar, pathContext string) (*CodeBrea
 // the path context joined with every definition span that fully contains the
 // range, outermost first (spans are start-ordered). A range enclosed by no span
 // yields just the path context.
-func (b *CodeBreadcrumber) Breadcrumb(start, end int) string {
+func (b *CodeBreadcrumber) Breadcrumb(start, end RawOffset) string {
 	bc := b.pathContext
 	if b.idx == nil {
 		return bc
@@ -141,21 +141,21 @@ type sweeper struct {
 	// called at flush time with the window's byte range and returns the full
 	// HeadingContext for the chunk. Used by the config chunker, which derives
 	// breadcrumbs from a node's structural path rather than tags.scm spans.
-	breadcrumbFn func(lo, hi int) string
+	breadcrumbFn func(lo, hi RawOffset) string
 
 	stack []defSpan
 
 	// current window, as a byte range [winStart, winEnd); winStart < 0 means
 	// the window is empty.
-	winStart int
-	winEnd   int
+	winStart RawOffset
+	winEnd   RawOffset
 
 	// longLines are lines whose byte length exceeds the budget. They are never
 	// digested: the first node that falls on one aborts and emits the line
 	// trimmed to budget as a single chunk (tracked in emittedLong so a line
 	// holding several definition spans is emitted exactly once).
 	longLines   []lineSpan
-	emittedLong map[int]bool
+	emittedLong map[RawOffset]bool
 
 	out []ChunkInfo
 }
@@ -163,8 +163,8 @@ type sweeper struct {
 // lineSpan is a half-open byte range [start, end) covering a single line,
 // excluding its trailing newline.
 type lineSpan struct {
-	start int
-	end   int
+	start RawOffset
+	end   RawOffset
 }
 
 // sweepChildren visits the named children of node in source order, attaching a
@@ -174,7 +174,7 @@ type lineSpan struct {
 // definition span is extended; a plain node is packed as an indivisible unit).
 // A blank line between the run and the following node breaks the attachment:
 // the run is emitted as ordinary filler instead.
-func (s *sweeper) sweepChildren(node *tree_sitter.Node, leadStart int) {
+func (s *sweeper) sweepChildren(node *tree_sitter.Node, leadStart RawOffset) {
 	count := node.NamedChildCount()
 	// commentStart/commentEnd track a pending contiguous run of comment nodes;
 	// commentStart < 0 means no run is pending. leadStart < node.StartByte()
@@ -182,13 +182,13 @@ func (s *sweeper) sweepChildren(node *tree_sitter.Node, leadStart int) {
 	// seed the pending run so it can re-attach to the first inner node (e.g. a
 	// Go doc comment whose sibling is `type_declaration` but whose definition
 	// span is the nested `type_spec`).
-	commentStart, commentEnd := -1, -1
-	if leadStart < int(node.StartByte()) {
-		commentStart, commentEnd = leadStart, int(node.StartByte())
+	commentStart, commentEnd := RawOffset(-1), RawOffset(-1)
+	if leadStart < RawOffset(node.StartByte()) {
+		commentStart, commentEnd = leadStart, RawOffset(node.StartByte())
 	}
 	for i := uint(0); i < count; i++ {
 		child := node.NamedChild(i)
-		lo, hi := int(child.StartByte()), int(child.EndByte())
+		lo, hi := RawOffset(child.StartByte()), RawOffset(child.EndByte())
 		if child.IsExtra() {
 			switch {
 			case commentStart < 0:
@@ -225,8 +225,8 @@ func (s *sweeper) sweepChildren(node *tree_sitter.Node, leadStart int) {
 // visitNode applies the sweep rules to a single named node. attachStart is the
 // node's effective left edge: it equals the node's own start byte unless a
 // leading comment run attaches to it, in which case it points at the run start.
-func (s *sweeper) visitNode(node *tree_sitter.Node, attachStart int) {
-	if span, ok := s.longLineAt(int(node.StartByte())); ok {
+func (s *sweeper) visitNode(node *tree_sitter.Node, attachStart RawOffset) {
+	if span, ok := s.longLineAt(RawOffset(node.StartByte())); ok {
 		s.emitLongLine(span)
 		return
 	}
@@ -236,8 +236,8 @@ func (s *sweeper) visitNode(node *tree_sitter.Node, attachStart int) {
 		return
 	}
 
-	lo, hi := int(node.StartByte()), int(node.EndByte())
-	if hi-lo <= s.budget && !s.containsSpan(node) {
+	lo, hi := RawOffset(node.StartByte()), RawOffset(node.EndByte())
+	if int(hi-lo) <= s.budget && !s.containsSpan(node) {
 		s.addRange(attachStart, hi)
 		return
 	}
@@ -258,7 +258,7 @@ func (s *sweeper) visitNode(node *tree_sitter.Node, attachStart int) {
 // enterSpan flushes the current window, pushes the span (extending its start
 // back over leading keywords/doc comments), packs the span's body, then flushes
 // and pops on exit. A span that fits entirely in one window is emitted whole.
-func (s *sweeper) enterSpan(span defSpan, node *tree_sitter.Node, attachStart int) {
+func (s *sweeper) enterSpan(span defSpan, node *tree_sitter.Node, attachStart RawOffset) {
 	if attachStart < span.extStart {
 		span.extStart = attachStart
 	}
@@ -269,9 +269,9 @@ func (s *sweeper) enterSpan(span defSpan, node *tree_sitter.Node, attachStart in
 	// Seed the window at the extended start so leading keywords (Go's `type `,
 	// TS `export `) and the doc-comment run ride with the definition.
 	s.winStart = span.extStart
-	s.winEnd = int(node.StartByte())
+	s.winEnd = RawOffset(node.StartByte())
 
-	s.sweepChildren(node, int(node.StartByte()))
+	s.sweepChildren(node, RawOffset(node.StartByte()))
 
 	if s.winStart >= 0 && s.winEnd < span.end {
 		s.winEnd = span.end
@@ -282,12 +282,12 @@ func (s *sweeper) enterSpan(span defSpan, node *tree_sitter.Node, attachStart in
 
 // addRange adds a plain node's byte range to the current window, flushing first
 // if appending it would overflow the budget.
-func (s *sweeper) addRange(lo, hi int) {
+func (s *sweeper) addRange(lo, hi RawOffset) {
 	if s.winStart < 0 {
 		s.winStart, s.winEnd = lo, hi
 		return
 	}
-	if hi-s.winStart > s.budget && s.winEnd > s.winStart {
+	if int(hi-s.winStart) > s.budget && s.winEnd > s.winStart {
 		s.flush()
 		s.winStart, s.winEnd = lo, hi
 		return
@@ -298,7 +298,7 @@ func (s *sweeper) addRange(lo, hi int) {
 // trimWindowTo clamps the current window so it ends no later than byte b,
 // dropping it entirely if it would become empty. Used so a definition's doc run
 // (already inside the window as filler) is not emitted twice.
-func (s *sweeper) trimWindowTo(b int) {
+func (s *sweeper) trimWindowTo(b RawOffset) {
 	if s.winStart < 0 {
 		return
 	}
@@ -335,7 +335,7 @@ func (s *sweeper) flush() {
 
 // lineSplitRange emits a byte range as one or more line-split chunks under the
 // current breadcrumb.
-func (s *sweeper) lineSplitRange(lo, hi int) {
+func (s *sweeper) lineSplitRange(lo, hi RawOffset) {
 	text := string(s.source[lo:hi])
 	if strings.TrimSpace(text) == "" {
 		return
@@ -373,9 +373,9 @@ func (s *sweeper) spanFor(node *tree_sitter.Node) (defSpan, bool) {
 	if !ok {
 		return defSpan{}, false
 	}
-	start := int(node.StartByte())
+	start := RawOffset(node.StartByte())
 	extStart := lineStartByte(s.source, start)
-	return defSpan{defEntry: entry, start: start, end: int(node.EndByte()), extStart: extStart}, true
+	return defSpan{defEntry: entry, start: start, end: RawOffset(node.EndByte()), extStart: extStart}, true
 }
 
 // containsSpan reports whether any definition span begins strictly inside node.
@@ -383,7 +383,7 @@ func (s *sweeper) containsSpan(node *tree_sitter.Node) bool {
 	if s.idx == nil {
 		return false
 	}
-	lo, hi := int(node.StartByte()), int(node.EndByte())
+	lo, hi := RawOffset(node.StartByte()), RawOffset(node.EndByte())
 	for _, sp := range s.idx.spans {
 		// Strictly inside: a span sharing node's start byte is either node
 		// itself (handled by spanFor) or a child that coincides with the
@@ -398,9 +398,9 @@ func (s *sweeper) containsSpan(node *tree_sitter.Node) bool {
 // adjacent reports whether the bytes in source[from:to] contain no blank line,
 // i.e. at most one newline. A blank-line gap means a leading comment run is a
 // standalone unit rather than documentation for the following node.
-func adjacent(source []byte, from, to int) bool {
+func adjacent(source []byte, from, to RawOffset) bool {
 	newlines := 0
-	for i := from; i < to && i < len(source); i++ {
+	for i := from; i < to && i < RawOffset(len(source)); i++ {
 		if source[i] == '\n' {
 			newlines++
 			if newlines > 1 {
@@ -414,10 +414,10 @@ func adjacent(source []byte, from, to int) bool {
 // computeLongLines returns the byte ranges of lines whose length exceeds budget.
 func computeLongLines(source []byte, budget int) []lineSpan {
 	var out []lineSpan
-	lineStart := 0
-	for i := 0; i <= len(source); i++ {
-		if i == len(source) || source[i] == '\n' {
-			if i-lineStart > budget {
+	lineStart := RawOffset(0)
+	for i := RawOffset(0); i <= RawOffset(len(source)); i++ {
+		if i == RawOffset(len(source)) || source[i] == '\n' {
+			if int(i-lineStart) > budget {
 				out = append(out, lineSpan{start: lineStart, end: i})
 			}
 			lineStart = i + 1
@@ -427,7 +427,7 @@ func computeLongLines(source []byte, budget int) []lineSpan {
 }
 
 // longLineAt returns the over-budget line containing off, if any.
-func (s *sweeper) longLineAt(off int) (lineSpan, bool) {
+func (s *sweeper) longLineAt(off RawOffset) (lineSpan, bool) {
 	for _, ls := range s.longLines {
 		if ls.start > off {
 			break
@@ -450,8 +450,8 @@ func (s *sweeper) emitLongLine(ls lineSpan) {
 	s.emittedLong[ls.start] = true
 	s.flush()
 	end := ls.end
-	if end-ls.start > s.budget {
-		end = ls.start + s.budget
+	if int(end-ls.start) > s.budget {
+		end = ls.start + RawOffset(s.budget)
 		for end > ls.start && !utf8.RuneStart(s.source[end]) {
 			end--
 		}
@@ -474,9 +474,9 @@ func (s *sweeper) emitLongLine(ls lineSpan) {
 
 // lineStartByte returns the byte offset of the beginning of the line containing
 // off (the byte just after the preceding newline, or 0).
-func lineStartByte(source []byte, off int) int {
-	if off > len(source) {
-		off = len(source)
+func lineStartByte(source []byte, off RawOffset) RawOffset {
+	if off > RawOffset(len(source)) {
+		off = RawOffset(len(source))
 	}
 	for i := off - 1; i >= 0; i-- {
 		if source[i] == '\n' {
@@ -489,14 +489,9 @@ func lineStartByte(source []byte, off int) int {
 // PosFromByte computes a 1-based line/col Position for a byte offset in source.
 // It is the exported entry point used by the cache-sync reconstruction path to
 // derive chunk positions from stored byte offsets.
-func PosFromByte(source []byte, off int) Position {
-	return posFromByte(source, off)
-}
-
-// posFromByte computes a 1-based line/col Position for a byte offset in source.
-func posFromByte(source []byte, off int) Position {
+func PosFromByte(source []byte, off RawOffset) Position {
 	line, col := 1, 1
-	for i := 0; i < off && i < len(source); i++ {
+	for i := RawOffset(0); i < off && i < RawOffset(len(source)); i++ {
 		if source[i] == '\n' {
 			line++
 			col = 1
@@ -540,13 +535,13 @@ func lineChunks(content []byte, prefix string, maxChunkSize int) []ChunkInfo {
 // maxChunkSize, falling back to character splitting for individual oversized
 // lines. base is text's byte offset in the source, so every returned span is
 // absolute and slices the source back to the chunk's text verbatim.
-func splitCodeByLines(text string, base, maxChunkSize int) []softChunk {
+func splitCodeByLines(text string, base RawOffset, maxChunkSize int) []softChunk {
 	if len(text) <= maxChunkSize {
-		return []softChunk{{text: text, start: base, end: base + len(text)}}
+		return []softChunk{{text: text, start: base, end: base.Add(RelOffset(len(text)))}}
 	}
 
 	var chunks []softChunk
-	curStart, curEnd := 0, -1
+	curStart, curEnd := RelOffset(0), RelOffset(-1)
 	currentSize := 0
 
 	flushChunk := func() {
@@ -555,16 +550,16 @@ func splitCodeByLines(text string, base, maxChunkSize int) []softChunk {
 		}
 		chunks = append(chunks, softChunk{
 			text:  text[curStart:curEnd],
-			start: base + curStart,
-			end:   base + curEnd,
+			start: base.Add(curStart),
+			end:   base.Add(curEnd),
 		})
 		curEnd = -1
 		currentSize = 0
 	}
 
-	off := 0
+	off := RelOffset(0)
 	for _, line := range strings.Split(text, "\n") {
-		lineStart, lineEnd := off, off+len(line)
+		lineStart, lineEnd := off, off+RelOffset(len(line))
 		off = lineEnd + 1
 
 		addedSize := len(line)
@@ -582,7 +577,7 @@ func splitCodeByLines(text string, base, maxChunkSize int) []softChunk {
 			currentSize += addedSize
 		} else {
 			flushChunk()
-			chunks = append(chunks, splitByCharacters(line, base+lineStart, maxChunkSize, characterSplitOverlap)...)
+			chunks = append(chunks, splitByCharacters(line, base.Add(lineStart), maxChunkSize, characterSplitOverlap)...)
 		}
 	}
 

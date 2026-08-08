@@ -22,7 +22,7 @@ func pathAt(t *testing.T, grammar, src, marker string) string {
 	if lo < 0 {
 		t.Fatalf("marker %q not found", marker)
 	}
-	return configPath(tree.RootNode(), []byte(src), lo, lo+len(marker))
+	return configPath(tree.RootNode(), []byte(src), RawOffset(lo), RawOffset(lo+len(marker)))
 }
 
 func TestConfigPathJSON(t *testing.T) {

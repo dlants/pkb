@@ -20,12 +20,12 @@ type defEntry struct {
 // label.
 type defSpan struct {
 	defEntry
-	start int
-	end   int
+	start RawOffset
+	end   RawOffset
 	// extStart is the span start extended back to the line start and over any
 	// doc-comment run; it is the byte offset chunk text begins at. It is only
 	// populated by the sweeper (zero in the raw buildDefIndex output).
-	extStart int
+	extStart RawOffset
 }
 
 // defIndex is the result of running a grammar's tags.scm over a parsed tree:
@@ -81,7 +81,7 @@ func buildDefIndex(root *tree_sitter.Node, source []byte, grammar string) (*defI
 				suffixLabel = strings.TrimPrefix(cname, "definition.")
 			case cname == "name":
 				nameParts = append(nameParts, nameCapture{
-					start: int(node.StartByte()),
+					start: RawOffset(node.StartByte()),
 					text:  node.Utf8Text(source),
 				})
 			case cname == "label":
@@ -107,8 +107,8 @@ func buildDefIndex(root *tree_sitter.Node, source []byte, grammar string) (*defI
 		idx.info[id] = entry
 		idx.spans = append(idx.spans, defSpan{
 			defEntry: entry,
-			start:    int(defNode.StartByte()),
-			end:      int(defNode.EndByte()),
+			start:    RawOffset(defNode.StartByte()),
+			end:      RawOffset(defNode.EndByte()),
 		})
 	}
 
@@ -125,7 +125,7 @@ func buildDefIndex(root *tree_sitter.Node, source []byte, grammar string) (*defI
 // nameCapture is one @name capture: its start byte (for source-order joining)
 // and text.
 type nameCapture struct {
-	start int
+	start RawOffset
 	text  string
 }
 

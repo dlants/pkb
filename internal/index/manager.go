@@ -536,7 +536,7 @@ type preparedFile struct {
 	chars      int
 	// spans[i] is the [start,end) byte offset of chunk i within blobSha's
 	// content, recovered by locating the chunk text verbatim in the source.
-	spans [][2]int
+	spans [][2]mirror.RawOffset
 }
 
 // resolveSpans locates each chunk's text verbatim within content, returning the
@@ -545,8 +545,8 @@ type preparedFile struct {
 // is not found at/after the cursor is a hard failure: offsets are load-bearing
 // (the chunk text is reconstructed from them at sync), so a miss must surface
 // immediately rather than persist a wrong span.
-func resolveSpans(path paths.GitRootRelativePath, content []byte, chunks []chunk.ChunkInfo) ([][2]int, error) {
-	spans := make([][2]int, len(chunks))
+func resolveSpans(path paths.GitRootRelativePath, content []byte, chunks []chunk.ChunkInfo) ([][2]mirror.RawOffset, error) {
+	spans := make([][2]mirror.RawOffset, len(chunks))
 	cursor := 0
 	for i, c := range chunks {
 		start := -1
@@ -568,7 +568,7 @@ func resolveSpans(path paths.GitRootRelativePath, content []byte, chunks []chunk
 			}
 			return nil, fmt.Errorf("index: cannot locate chunk %d of %s as a verbatim substring: %q", i, path, preview)
 		}
-		spans[i] = [2]int{start, start + len(c.Text)}
+		spans[i] = [2]mirror.RawOffset{mirror.RawOffset(start), mirror.RawOffset(start + len(c.Text))}
 	}
 	return spans, nil
 }
@@ -798,7 +798,7 @@ func (o *Options) prepareManual(path paths.GitRootRelativePath, blobSha string, 
 	pf := &preparedFile{path: path, blobSha: blobSha}
 	var inputs []string
 	for i, c := range chunks {
-		if c.Start < 0 || c.End > len(content) || c.Start > c.End {
+		if c.Start < 0 || int(c.End) > len(content) || c.Start > c.End {
 			return nil, fmt.Errorf("index: chunk %d of %s has out-of-range span [%d,%d) for %d-byte blob", i, path, c.Start, c.End, len(content))
 		}
 		if string(content[c.Start:c.End]) != c.Text {
@@ -807,7 +807,7 @@ func (o *Options) prepareManual(path paths.GitRootRelativePath, blobSha string, 
 		text := Contextualize(comment, c.HeadingContext, c.Text)
 		inputs = append(inputs, text)
 		pf.chunks = append(pf.chunks, c)
-		pf.spans = append(pf.spans, [2]int{c.Start, c.End})
+		pf.spans = append(pf.spans, [2]mirror.RawOffset{c.Start, c.End})
 		pf.chars += len(text)
 	}
 
@@ -944,7 +944,7 @@ func (o *Options) prepareFile(path paths.GitRootRelativePath, blobSha string, cm
 			pf.chunks = append(pf.chunks, chunk.ChunkInfo{Text: text})
 			pf.embeddings = append(pf.embeddings, c.Embedding)
 			pf.chars += len(text)
-			pf.spans = append(pf.spans, [2]int{int(rawStart), int(rawEnd)})
+			pf.spans = append(pf.spans, [2]mirror.RawOffset{rawStart, rawEnd})
 		}
 	}
 	return pf, nil
@@ -1008,7 +1008,7 @@ func autoChunkWindows(path paths.GitRootRelativePath, document string) (*windowe
 		return nil, nil, err
 	}
 	if len(document) <= autoChunkMaxWindowByte {
-		w, err := wr.window(0, len(document))
+		w, err := wr.window(0, mirror.RawOffset(len(document)))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1022,18 +1022,19 @@ func autoChunkWindows(path paths.GitRootRelativePath, document string) (*windowe
 	}
 	windows := []autoChunkWindow{first}
 
-	step := autoChunkBodyBudget - autoChunkOverlapByte
-	for bodyStart := autoChunkMaxWindowByte - autoChunkOverlapByte; bodyStart < len(document); bodyStart += step {
+	step := mirror.RawOffset(autoChunkBodyBudget - autoChunkOverlapByte)
+	docLen := mirror.RawOffset(len(document))
+	for bodyStart := mirror.RawOffset(autoChunkMaxWindowByte - autoChunkOverlapByte); bodyStart < docLen; bodyStart += step {
 		bodyEnd := bodyStart + autoChunkBodyBudget
-		if bodyEnd > len(document) {
-			bodyEnd = len(document)
+		if bodyEnd > docLen {
+			bodyEnd = docLen
 		}
 		w, err := wr.window(bodyStart, bodyEnd)
 		if err != nil {
 			return nil, nil, err
 		}
 		windows = append(windows, w)
-		if bodyEnd == len(document) {
+		if bodyEnd == docLen {
 			break
 		}
 	}
@@ -1079,7 +1080,7 @@ func newWindower(path paths.GitRootRelativePath, document string) (*windower, er
 // body is prefixed with the file's head section plus a structural breadcrumb
 // locating the body in the file. The synthetic prefix has no raw preimage and is
 // dropped after embedding.
-func (b *windower) window(bodyStart, bodyEnd int) (autoChunkWindow, error) {
+func (b *windower) window(bodyStart, bodyEnd mirror.RawOffset) (autoChunkWindow, error) {
 	if bodyStart == 0 {
 		return autoChunkWindow{input: b.document[:bodyEnd]}, nil
 	}
@@ -1100,7 +1101,7 @@ func (b *windower) window(bodyStart, bodyEnd int) (autoChunkWindow, error) {
 	return autoChunkWindow{
 		input:     prefix + b.document[bodyStart:bodyEnd],
 		prefixLen: InputOffset(len(prefix)),
-		bodyStart: mirror.RawOffset(bodyStart),
+		bodyStart: bodyStart,
 	}, nil
 }
 
@@ -1112,8 +1113,8 @@ func (b *windower) window(bodyStart, bodyEnd int) (autoChunkWindow, error) {
 // original token-limit error rather than looping forever); the guard also keeps
 // each sub-body strictly smaller than the input, guaranteeing termination.
 func (b *windower) split(w autoChunkWindow) ([]autoChunkWindow, bool, error) {
-	bodyStart := int(w.bodyStart)
-	bodyEnd := bodyStart + (len(w.input) - int(w.prefixLen))
+	bodyStart := w.bodyStart
+	bodyEnd := bodyStart + mirror.RawOffset(len(w.input)-int(w.prefixLen))
 	if bodyEnd-bodyStart <= 2*autoChunkOverlapByte {
 		return nil, false, nil
 	}
@@ -1187,8 +1188,8 @@ func (o *Options) writeFile(pf *preparedFile, model embed.EmbeddingModel) error 
 	}
 	for i := range pf.chunks {
 		a.Chunks[i] = mirror.Chunk{
-			Start:     mirror.RawOffset(pf.spans[i][0]),
-			End:       mirror.RawOffset(pf.spans[i][1]),
+			Start:     pf.spans[i][0],
+			End:       pf.spans[i][1],
 			Embedding: pf.embeddings[i],
 		}
 	}

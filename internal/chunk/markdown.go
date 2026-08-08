@@ -11,7 +11,7 @@ const characterSplitOverlap = 200
 // verbatim text plus the byte offset it starts at in the document.
 type hardBlock struct {
 	text           string
-	start          int
+	start          RawOffset
 	headingContext string
 }
 
@@ -19,15 +19,15 @@ type hardBlock struct {
 // document (absolute, not relative to the enclosing block).
 type softChunk struct {
 	text  string
-	start int
-	end   int
+	start RawOffset
+	end   RawOffset
 }
 
 // paragraph is a blank-line-delimited run of lines, recorded as its half-open
 // [start, end) byte range within the text it was split from.
 type paragraph struct {
-	start int
-	end   int
+	start RelOffset
+	end   RelOffset
 }
 
 type heading struct {
@@ -70,11 +70,11 @@ func splitIntoHardBlocks(text string) []hardBlock {
 	var blocks []hardBlock
 	hierarchy := map[int]string{}
 
-	blockStart, blockEnd := 0, -1
+	blockStart, blockEnd := RawOffset(0), RawOffset(-1)
 	blockHeadingContext := ""
 	inCodeBlock := false
 
-	addLine := func(lo, hi int) {
+	addLine := func(lo, hi RawOffset) {
 		if blockEnd < 0 {
 			blockStart = lo
 		}
@@ -91,9 +91,9 @@ func splitIntoHardBlocks(text string) []hardBlock {
 		}
 	}
 
-	off := 0
+	off := RawOffset(0)
 	for _, line := range strings.Split(text, "\n") {
-		lineStart, lineEnd := off, off+len(line)
+		lineStart, lineEnd := off, off+RawOffset(len(line))
 		off = lineEnd + 1
 
 		if isCodeFence(line) {
@@ -128,7 +128,7 @@ func splitIntoHardBlocks(text string) []hardBlock {
 // reporting each one's byte range within text.
 func splitIntoParagraphs(text string) []paragraph {
 	var paragraphs []paragraph
-	start, end := 0, -1
+	start, end := RelOffset(0), RelOffset(-1)
 
 	flush := func() {
 		if end >= 0 {
@@ -137,9 +137,9 @@ func splitIntoParagraphs(text string) []paragraph {
 		}
 	}
 
-	off := 0
+	off := RelOffset(0)
 	for _, line := range strings.Split(text, "\n") {
-		lineStart, lineEnd := off, off+len(line)
+		lineStart, lineEnd := off, off+RelOffset(len(line))
 		off = lineEnd + 1
 		if strings.TrimSpace(line) == "" {
 			flush()
@@ -157,7 +157,7 @@ func splitIntoParagraphs(text string) []paragraph {
 // splitByCharacters splits an oversized run of text into overlapping
 // fixed-size windows. base is the byte offset of text within the document, so
 // the returned spans are absolute.
-func splitByCharacters(text string, base, maxChunkSize, overlap int) []softChunk {
+func splitByCharacters(text string, base RawOffset, maxChunkSize, overlap int) []softChunk {
 	var chunks []softChunk
 	step := maxChunkSize - overlap
 	if step <= 0 {
@@ -168,7 +168,7 @@ func splitByCharacters(text string, base, maxChunkSize, overlap int) []softChunk
 		if end > len(text) {
 			end = len(text)
 		}
-		chunks = append(chunks, softChunk{text: text[i:end], start: base + i, end: base + end})
+		chunks = append(chunks, softChunk{text: text[i:end], start: base.Add(RelOffset(i)), end: base.Add(RelOffset(end))})
 	}
 	return chunks
 }
@@ -177,15 +177,15 @@ func splitByCharacters(text string, base, maxChunkSize, overlap int) []softChunk
 // character-splitting any single paragraph that is itself oversized. base is
 // the block's byte offset in the document; every returned span is absolute and
 // slices the document back to the chunk's text verbatim.
-func softSplitBlock(text string, base, maxChunkSize int) []softChunk {
+func softSplitBlock(text string, base RawOffset, maxChunkSize int) []softChunk {
 	if len(text) <= maxChunkSize {
-		return []softChunk{{text: text, start: base, end: base + len(text)}}
+		return []softChunk{{text: text, start: base, end: base.Add(RelOffset(len(text)))}}
 	}
 
 	var chunks []softChunk
 	paragraphs := splitIntoParagraphs(text)
 
-	curStart, curEnd := 0, -1
+	curStart, curEnd := RelOffset(0), RelOffset(-1)
 	currentSize := 0
 
 	flushChunk := func() {
@@ -194,8 +194,8 @@ func softSplitBlock(text string, base, maxChunkSize int) []softChunk {
 		}
 		chunks = append(chunks, softChunk{
 			text:  text[curStart:curEnd],
-			start: base + curStart,
-			end:   base + curEnd,
+			start: base.Add(curStart),
+			end:   base.Add(curEnd),
 		})
 		curEnd = -1
 		currentSize = 0
@@ -220,7 +220,7 @@ func softSplitBlock(text string, base, maxChunkSize int) []softChunk {
 			currentSize += addedSize
 		} else {
 			flushChunk()
-			chunks = append(chunks, splitByCharacters(paraText, base+para.start, maxChunkSize, characterSplitOverlap)...)
+			chunks = append(chunks, splitByCharacters(paraText, base.Add(para.start), maxChunkSize, characterSplitOverlap)...)
 		}
 	}
 
@@ -235,13 +235,13 @@ func softSplitBlock(text string, base, maxChunkSize int) []softChunk {
 // machine as splitIntoHardBlocks so the reconstruction path reproduces the
 // original breadcrumb from a stored offset without re-chunking. An offset before
 // any heading yields just the path context.
-func MarkdownBreadcrumb(text, pathContext string, offset int) string {
+func MarkdownBreadcrumb(text, pathContext string, offset RawOffset) string {
 	hierarchy := map[int]string{}
 	hc := ""
 	inCodeBlock := false
-	pos := 0
+	pos := RawOffset(0)
 	for _, line := range strings.Split(text, "\n") {
-		lineEnd := pos + len(line)
+		lineEnd := pos + RawOffset(len(line))
 		reached := offset <= lineEnd
 		if isCodeFence(line) {
 			inCodeBlock = !inCodeBlock
@@ -287,7 +287,7 @@ func ChunkMarkdown(text string, pathContext string, maxChunkSize int) []ChunkInf
 				continue
 			}
 			blockText = blockText[newlineIdx+1:]
-			blockStart += newlineIdx + 1
+			blockStart += RawOffset(newlineIdx + 1)
 		}
 
 		if strings.TrimSpace(blockText) == "" {

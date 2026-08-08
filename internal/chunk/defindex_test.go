@@ -120,7 +120,7 @@ func TestBuildDefIndexSpansGo(t *testing.T) {
 	if !ok {
 		t.Fatalf("Foo function span missing: %+v", idx.spans)
 	}
-	if got := string(src[foo.start : foo.start+len("func Foo")]); got != "func Foo" {
+	if got := string(src[foo.start : foo.start+RawOffset(len("func Foo"))]); got != "func Foo" {
 		t.Fatalf("Foo span should start at the func keyword, got %q", got)
 	}
 
@@ -136,7 +136,7 @@ func TestBuildDefIndexSpansGo(t *testing.T) {
 	if !ok {
 		t.Fatalf("State type span missing: %+v", idx.spans)
 	}
-	if got := string(src[state.start : state.start+len("State")]); got != "State" {
+	if got := string(src[state.start : state.start+RawOffset(len("State"))]); got != "State" {
 		t.Fatalf("State span should start at the type_spec node (State), got %q", got)
 	}
 }

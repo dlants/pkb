@@ -60,11 +60,11 @@ func Reconstruct(path paths.GitRootRelativePath, content []byte, spans []byteSpa
 		var heading string
 		var start, end chunk.Position
 		if isCode {
-			heading = coder.Breadcrumb(int(s.Start), int(s.End))
-			start = chunk.PosFromByte(content, int(s.Start))
-			end = chunk.PosFromByte(content, int(s.End))
+			heading = coder.Breadcrumb(s.Start, s.End)
+			start = chunk.PosFromByte(content, s.Start)
+			end = chunk.PosFromByte(content, s.End)
 		} else {
-			heading = chunk.MarkdownBreadcrumb(string(content), string(path), int(s.Start))
+			heading = chunk.MarkdownBreadcrumb(string(content), string(path), s.Start)
 		}
 		out[i] = reconstructedChunk{
 			Text:           text,

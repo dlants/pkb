@@ -63,7 +63,7 @@ func TestReconstructCodeEnclosingDefinition(t *testing.T) {
 	if got.HeadingContext != "p.go > function Outer" {
 		t.Fatalf("breadcrumb: %q", got.HeadingContext)
 	}
-	if got.Start != chunk.PosFromByte(content, int(span.Start)) {
+	if got.Start != chunk.PosFromByte(content, span.Start) {
 		t.Fatalf("start pos: %+v", got.Start)
 	}
 	want := Contextualize(filetype.LineComment("p.go"), "p.go > function Outer", "x := 1")

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/dlants/pkb/internal/chunk"
 	"github.com/dlants/pkb/internal/embed"
 )
 
@@ -30,9 +31,11 @@ const vecFormatVersion uint32 = 1
 
 // RawOffset is a byte offset into a source git blob. Every persisted offset
 // (mirror Chunk.Start/End and, in package index, byteSpan) is a RawOffset. It
-// is a defined type so the compiler refuses to mix it with a transformed-input
-// offset (index.InputOffset) without an explicit, auditable conversion.
-type RawOffset int
+// is the same defined type the chunkers report (chunk.RawOffset), so the
+// compiler refuses to mix it with a relative offset (chunk.RelOffset) or a
+// transformed-input offset (index.InputOffset) without an explicit, auditable
+// conversion.
+type RawOffset = chunk.RawOffset
 
 // Chunk is one chunk's record within an artifact: the byte span of the chunk
 // within the source file (identified by the artifact's BlobSha) and its

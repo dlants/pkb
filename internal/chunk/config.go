@@ -61,11 +61,11 @@ func ChunkConfig(content []byte, grammar, pathContext string, maxChunkSize int) 
 		budget:      maxChunkSize,
 		pathContext: pathContext,
 		winStart:    -1,
-		breadcrumbFn: func(lo, hi int) string {
+		breadcrumbFn: func(lo, hi RawOffset) string {
 			return joinBreadcrumb(pathContext, configPath(root, content, lo, hi))
 		},
 	}
-	sw.sweepChildren(root, int(root.StartByte()))
+	sw.sweepChildren(root, RawOffset(root.StartByte()))
 	sw.flush()
 	if len(sw.out) == 0 {
 		return lineChunks(content, pathContext, maxChunkSize), nil
@@ -78,7 +78,7 @@ func ChunkConfig(content []byte, grammar, pathContext string, maxChunkSize int) 
 // descends from root through the unique named child that still contains the
 // window, accumulating a path segment at each step, and stops at the lowest
 // common ancestor (the deepest node no single child fully contains).
-func configPath(root *tree_sitter.Node, src []byte, lo, hi int) string {
+func configPath(root *tree_sitter.Node, src []byte, lo, hi RawOffset) string {
 	node := root
 	var parts []segPart
 	for {
@@ -102,11 +102,11 @@ type segPart struct {
 // childContaining returns the unique named child of node whose byte range fully
 // contains [lo, hi), or nil if none does (siblings are disjoint, so at most one
 // can match). A nil result means node itself is the lowest enclosing container.
-func childContaining(node *tree_sitter.Node, lo, hi int) *tree_sitter.Node {
+func childContaining(node *tree_sitter.Node, lo, hi RawOffset) *tree_sitter.Node {
 	count := node.NamedChildCount()
 	for i := uint(0); i < count; i++ {
 		c := node.NamedChild(i)
-		if int(c.StartByte()) <= lo && hi <= int(c.EndByte()) {
+		if RawOffset(c.StartByte()) <= lo && hi <= RawOffset(c.EndByte()) {
 			return c
 		}
 	}
