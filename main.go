@@ -19,6 +19,7 @@ import (
 	"github.com/dlants/pkb/internal/git"
 	"github.com/dlants/pkb/internal/index"
 	"github.com/dlants/pkb/internal/paths"
+	"github.com/dlants/pkb/internal/querylog"
 	"github.com/dlants/pkb/internal/store"
 )
 
@@ -243,8 +244,21 @@ func runSearch(args []string) error {
 	if err != nil {
 		return err
 	}
+	logQuery(opts.Repo.Root, query)
 	fmt.Print(formatResults(opts.Repo.Root, results))
 	return nil
+}
+
+// logQuery records the query and its results for later eval-suite building. A
+// failure here must never break the search itself.
+func logQuery(root paths.AbsPath, query string) {
+	entry := querylog.Entry{Query: query}
+	if st, err := readState(string(root)); err == nil && st != nil {
+		entry.Commit = st.Commit
+	}
+	if err := querylog.Append(root, entry); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not record query: %v\n", err)
+	}
 }
 
 func runStats(args []string) error {
