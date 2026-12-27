@@ -12,7 +12,7 @@ pkb stats              # print the current index marker (commit, file/chunk coun
 pkb chunk <file>       # display how this file would be chunked (for debugging)
 ```
 
-`pkb reindex` is meant to be run at a single well-defined moment — the recommended default is a **pre-commit hook**, so the refreshed index rides along in the same commit as your code. PKB keeps track of the last commit that was indexed (in `.pkb/state.toml`), and uses git to identify changed files, then brings the index up to date with the current commit.
+`pkb reindex` is meant to be run at a single well-defined moment — the recommended default is a **pre-commit hook**, so the refreshed index rides along in the same commit as your code. PKB stores the git blob sha of each indexed file and re-embeds only the files whose blob sha differs from the tree being indexed. `.pkb/state.toml` records a commit sha for reference only; with `--staged` it is the parent of the commit being created.
 
 This writes a **mirror tree** of small per-source-file index artifacts under
 `.pkb/index/` at the root of your repo. Each source file `src/foo.ts` maps to a

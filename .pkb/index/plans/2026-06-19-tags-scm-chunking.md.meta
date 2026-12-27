@@ -1,7 +1,8 @@
 {
   "blobSha": "2221d388ddc4e6f8ad6ccce7c0779c22f0306099",
   "modelName": "voyage-context-4@256",
-  "version": 10,
+  "version": 11,
+  "chunking": "auto",
   "chunks": [
     {
       "start": 0,
